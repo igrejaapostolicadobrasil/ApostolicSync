@@ -1,0 +1,14 @@
+# Dados locais do ApostolicSync
+windows/data/
+windows/logs/
+
+# Banco de dados SQLite
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Arquivos temporários
+__pycache__/
+*.py[cod]
+.env
