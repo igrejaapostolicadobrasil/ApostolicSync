@@ -4,14 +4,20 @@ import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -35,28 +41,67 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
 
-private val AppDarkColors = darkColorScheme(
-    primary = Color(0xFFD0D0D0),
-    secondary = Color(0xFFAAAAAA),
-    background = Color(0xFF121212),
-    surface = Color(0xFF1E1E1E),
+private val DefaultAccent = Color(0xFF80C878)
+private val BackgroundBlack = Color(0xFF000000)
+private val BorderColor = Color(0xFF242424)
+private val MutedColor = Color(0xFF888888)
+private val ErrorColor = Color(0xFFE65A5A)
+private val WarningColor = Color(0xFFE6B85C)
+
+private val PresetColors = listOf(
+    "#80C878",
+    "#4488FF",
+    "#B06CFF",
+    "#FF9F43",
+    "#FF5C8A",
+    "#E65A5A",
+    "#35C9B5",
+    "#F0C75E",
+    "#FFFFFF",
+    "#AAAAAA"
+)
+
+private fun parseAccentColor(value: String): Color? {
+    return try {
+        val hex = value.trim().removePrefix("#")
+
+        if (!hex.matches(Regex("^[0-9a-fA-F]{6}$"))) {
+            return null
+        }
+
+        Color(android.graphics.Color.parseColor("#$hex"))
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun darkColors(accent: Color) = darkColorScheme(
+    primary = accent,
     onPrimary = Color.Black,
+    secondary = accent,
+    onSecondary = Color.Black,
+    background = BackgroundBlack,
     onBackground = Color.White,
-    onSurface = Color.White
+    surface = BackgroundBlack,
+    onSurface = Color.White,
+    surfaceVariant = Color(0xFF101010),
+    onSurfaceVariant = MutedColor,
+    outline = BorderColor,
+    outlineVariant = BorderColor,
+    error = ErrorColor
 )
 
 class MainActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        window.statusBarColor = android.graphics.Color.rgb(18, 18, 18)
-        window.navigationBarColor = android.graphics.Color.rgb(18, 18, 18)
+        window.statusBarColor = android.graphics.Color.BLACK
+        window.navigationBarColor = android.graphics.Color.BLACK
         window.decorView.systemUiVisibility = 0
 
         setContent {
-            MaterialTheme(colorScheme = AppDarkColors) {
-                ApostolicSyncScreen(applicationContext)
-            }
+            ApostolicSyncScreen(applicationContext)
         }
     }
 }
@@ -77,10 +122,27 @@ fun ApostolicSyncScreen(context: Context) {
         )
     }
 
+    var accentHex by remember {
+        mutableStateOf(
+            preferences.getString("accent_color", "#80C878") ?: "#80C878"
+        )
+    }
+
+    var colorDraft by remember {
+        mutableStateOf(accentHex)
+    }
+
+    var accentColor by remember {
+        mutableStateOf(
+            parseAccentColor(accentHex) ?: DefaultAccent
+        )
+    }
+
+    var showSettings by remember { mutableStateOf(false) }
+
     var isConnected by remember { mutableStateOf(false) }
     var isConnecting by remember { mutableStateOf(false) }
     var isSending by remember { mutableStateOf(false) }
-
     var connectionError by remember { mutableStateOf(false) }
 
     var author by remember { mutableStateOf("") }
@@ -117,6 +179,21 @@ fun ApostolicSyncScreen(context: Context) {
         return address
     }
 
+    fun applyAccentColor(value: String): Boolean {
+        val normalized = value.trim().uppercase()
+        val parsed = parseAccentColor(normalized) ?: return false
+
+        accentHex = normalized
+        colorDraft = normalized
+        accentColor = parsed
+
+        preferences.edit()
+            .putString("accent_color", normalized)
+            .apply()
+
+        return true
+    }
+
     suspend fun refreshActiveService(): Boolean {
         return refreshMutex.withLock {
             try {
@@ -131,25 +208,79 @@ fun ApostolicSyncScreen(context: Context) {
                 }
 
                 true
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 serviceId = null
                 false
             }
         }
     }
 
-    // Apaga a mensagem de sucesso depois de 10 segundos.
+    suspend fun connectToServer(): Boolean {
+        if (serverUrl.isBlank()) {
+            feedback = "Informe o endereço do servidor."
+            return false
+        }
+
+        isConnecting = true
+        feedback = ""
+
+        return try {
+            val address = normalizedAddress()
+
+            getJson("$address/")
+
+            val activeResponse = getJson(
+                "$address/services/active"
+            )
+
+            serviceId = if (activeResponse.optBoolean("active")) {
+                activeResponse.getJSONObject("service").getInt("id")
+            } else {
+                null
+            }
+
+            preferences.edit()
+                .putString("server_url", serverUrl.trim())
+                .apply()
+
+            connectionError = false
+            isConnected = true
+            feedback = "Conexão estabelecida."
+
+            true
+        } catch (_: Exception) {
+            isConnected = false
+            connectionError = true
+            serviceId = null
+
+            feedback =
+                "Não foi possível conectar. Verifique o endereço e o servidor."
+
+            false
+        } finally {
+            isConnecting = false
+        }
+    }
+
     LaunchedEffect(feedback) {
-        if (feedback == "Enviado com sucesso!") {
+        if (
+            feedback == "Enviado com sucesso!" ||
+            feedback == "Conexão estabelecida." ||
+            feedback == "Cor salva com sucesso!"
+        ) {
             delay(10_000)
 
-            if (feedback == "Enviado com sucesso!") {
+            if (
+                feedback == "Enviado com sucesso!" ||
+                feedback == "Conexão estabelecida." ||
+                feedback == "Cor salva com sucesso!"
+            ) {
                 feedback = ""
             }
         }
     }
 
-    // Monitoramento contínuo e reconexão automática.
+    // WebSocket e reconexão automática.
     LaunchedEffect(isConnected, serverUrl) {
 
         if (!isConnected) return@LaunchedEffect
@@ -220,7 +351,9 @@ fun ApostolicSyncScreen(context: Context) {
                                 serviceId = null
                             }
 
-                            connectionClosed.complete(Unit)
+                            if (!connectionClosed.isCompleted) {
+                                connectionClosed.complete(Unit)
+                            }
                         }
 
                         override fun onFailure(
@@ -233,12 +366,13 @@ fun ApostolicSyncScreen(context: Context) {
                                 serviceId = null
                             }
 
-                            connectionClosed.complete(Unit)
+                            if (!connectionClosed.isCompleted) {
+                                connectionClosed.complete(Unit)
+                            }
                         }
                     }
                 )
 
-                // Aguarda a conexão ser encerrada ou apresentar falha.
                 connectionClosed.await()
 
                 currentSocket?.cancel()
@@ -247,8 +381,6 @@ fun ApostolicSyncScreen(context: Context) {
                 if (isActive) {
                     connectionError = true
                     serviceId = null
-
-                    // Intervalo entre as tentativas.
                     delay(3000)
                 }
             }
@@ -256,7 +388,8 @@ fun ApostolicSyncScreen(context: Context) {
             currentSocket?.cancel()
         }
     }
-// Verifica continuamente se o servidor continua disponível.
+
+    // Monitoramento da conexão HTTP.
     LaunchedEffect(isConnected, serverUrl) {
 
         if (!isConnected) return@LaunchedEffect
@@ -265,8 +398,7 @@ fun ApostolicSyncScreen(context: Context) {
 
             try {
                 getJson("${normalizedAddress()}/services/active")
-
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 connectionError = true
                 serviceId = null
             }
@@ -274,7 +406,7 @@ fun ApostolicSyncScreen(context: Context) {
             delay(2000)
         }
     }
-    
+
     DisposableEffect(Unit) {
         onDispose {
             httpClient.dispatcher.cancelAll()
@@ -283,434 +415,796 @@ fun ApostolicSyncScreen(context: Context) {
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(0xFF121212)
-    ) {
+    MaterialTheme(colorScheme = darkColors(accentColor)) {
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.Center
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = BackgroundBlack
         ) {
 
-            Text(
-                text = "ApostolicSync",
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 22.dp)
+            ) {
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            if (!isConnected) {
-
-                Text(
-                    text = "Conexão com o servidor",
-                    color = Color.LightGray,
-                    fontSize = 15.sp
-                )
-
-                Spacer(modifier = Modifier.height(28.dp))
-
-                OutlinedTextField(
-                    value = serverUrl,
-                    onValueChange = {
-                        serverUrl = it
-
-                        preferences.edit()
-                            .putString("server_url", it)
-                            .apply()
-                    },
-                    label = { Text("Endereço do servidor") },
-                    placeholder = {
-                        Text("http://192.168.0.105:8000")
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri
-                    ),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Button(
-                    onClick = {
-                        scope.launch {
-
-                            val address = normalizedAddress()
-
-                            if (address.isBlank()) {
-                                feedback = "Informe o endereço do servidor."
-                                return@launch
-                            }
-
-                            isConnecting = true
-                            feedback = ""
-
-                            try {
-                                getJson("$address/")
-
-                                val activeResponse = getJson(
-                                    "$address/services/active"
-                                )
-
-                                serviceId =
-                                    if (activeResponse.optBoolean("active")) {
-                                        activeResponse
-                                            .getJSONObject("service")
-                                            .getInt("id")
-                                    } else {
-                                        null
-                                    }
-
-                                connectionError = false
-                                isConnected = true
-                                feedback = ""
-
-                            } catch (e: Exception) {
-                                isConnected = false
-                                connectionError = true
-
-                                feedback =
-                                    "Não foi possível estabelecer conexão. Verifique o endereço e a disponibilidade do servidor."
-
-                            } finally {
-                                isConnecting = false
-                            }
-                        }
-                    },
-                    enabled = !isConnecting,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        if (isConnecting) "Conectando..."
-                        else "Conectar"
-                    )
-                }
-
-                if (feedback.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(
-                        text = feedback,
-                        color = Color(0xFFE57373)
-                    )
-                }
-
-            } else {
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    text = if (connectionError) {
-                        "Conexão perdida. Tentando reconectar..."
-                    } else {
-                        "Conexão estabelecida"
-                    },
-                    color = if (connectionError) {
-                        Color(0xFFE6B85C)
-                    } else {
-                        Color(0xFF81C784)
-                    },
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Text(
-                    text = "Informe sua música aqui",
-                    fontSize = 25.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFFD0D0D0)
-                )
-
-                Spacer(modifier = Modifier.height(22.dp))
-
-                OutlinedTextField(
-                    value = music,
-                    onValueChange = { music = it },
-                    label = { Text("Música ou trecho") },
-                    placeholder = {
-                        Text("Digite o título ou um trecho da letra")
-                    },
+                // Cabeçalho principal.
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    minLines = 2,
-                    maxLines = 4
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(
-                        checked = isMedley,
-                        onCheckedChange = {
-                            isMedley = it
 
-                            if (!it) {
-                                secondMusic = ""
-                            }
-                        },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = Color(0xFFD0D0D0),
-                            checkmarkColor = Color.Black
+                    Column {
+                        Text(
+                            text = "ApostolicSync",
+                            fontSize = 27.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
                         )
-                    )
 
-                    Text(
-                        text = "É um medley?",
-                        color = Color.White,
-                        fontSize = 14.sp
-                    )
-                }
-
-                if (isMedley) {
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    OutlinedTextField(
-                        value = secondMusic,
-                        onValueChange = { secondMusic = it },
-                        label = { Text("Música ou trecho") },
-                        placeholder = {
-                            Text("Digite o segundo título ou trecho")
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 2,
-                        maxLines = 4
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                OutlinedTextField(
-                    value = author,
-                    onValueChange = { author = it },
-                    label = { Text("Autor") },
-                    enabled = !unknownAuthor,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = unknownAuthor,
-                        onCheckedChange = {
-                            unknownAuthor = it
-
-                            if (it) {
-                                author = ""
-                            }
-                        },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = Color(0xFFD0D0D0),
-                            checkmarkColor = Color.Black
+                        Text(
+                            text = "SISTEMA LOCAL",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp,
+                            color = MutedColor
                         )
-                    )
+                    }
 
-                    Text(
-                        text = "Não sei informar",
-                        color = Color.White,
-                        fontSize = 14.sp
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(22.dp))
-
-                Button(
-                    onClick = {
-
-                        if (music.isBlank()) {
-                            feedback = "Informe a música ou o trecho."
-                            return@Button
-                        }
-
-                        if (isMedley && secondMusic.isBlank()) {
-                            feedback = "Informe a segunda música ou trecho."
-                            return@Button
-                        }
-
-                        if (!unknownAuthor && author.isBlank()) {
-                            feedback =
-                                "Informe o autor ou marque 'Não sei informar'."
-                            return@Button
-                        }
-
-                        scope.launch {
-
-                            isSending = true
-                            feedback = ""
-
-                            try {
-                                // Confirma que ainda existe um culto aberto.
-                                val activeResponse = getJson(
-                                    "${normalizedAddress()}/services/active"
-                                )
-
-                                val currentServiceId =
-                                    if (activeResponse.optBoolean("active")) {
-                                        activeResponse
-                                            .getJSONObject("service")
-                                            .getInt("id")
-                                    } else {
-                                        null
-                                    }
-
-                                if (currentServiceId == null) {
-                                    serviceId = null
-                                    feedback = "Não há culto aberto no momento."
-                                    return@launch
-                                }
-
-                                serviceId = currentServiceId
-
-                                val body = JSONObject().apply {
-                                    put("service_id", currentServiceId)
-                                    put("title", music.trim())
-
-                                    put(
-                                        "singer",
-                                        if (unknownAuthor) "" else author.trim()
-                                    )
-
-                                    put("is_medley", isMedley)
-
-                                    put(
-                                        "second_title",
-                                        if (isMedley) {
-                                            secondMusic.trim()
-                                        } else {
-                                            JSONObject.NULL
-                                        }
-                                    )
-                                }
-
-                                postJson(
-                                    "${normalizedAddress()}/songs",
-                                    body
-                                )
-
-                                author = ""
-                                music = ""
-                                secondMusic = ""
-                                isMedley = false
-                                unknownAuthor = false
-
-                                feedback = "Enviado com sucesso!"
-
-                            } catch (e: Exception) {
-
-                                feedback = when {
-                                    e.message?.contains("HTTP 409") == true ->
-                                        "Este culto já foi encerrado. Aguarde a abertura de outro."
-
-                                    e.message?.contains("HTTP 422") == true ->
-                                        "Os dados enviados são inválidos. Confira os campos."
-
-                                    else ->
-                                        "Falha na conexão ou no envio. Verifique a conexão e tente novamente."
-                                }
-
-                                try {
-                                    getJson("${normalizedAddress()}/")
-                                } catch (_: Exception) {
-                                    connectionError = true
-                                    serviceId = null
-                                }
-
-                            } finally {
-                                isSending = false
-                            }
-                        }
-                    },
-                    enabled = !isSending && !connectionError,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        if (isSending) "Enviando..."
-                        else "Enviar"
-                    )
-                }
-
-                if (connectionError) {
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Button(
+                    TextButton(
                         onClick = {
-                            scope.launch {
-                                isConnecting = true
-
-                                try {
-                                    getJson("${normalizedAddress()}/")
-
-                                    val success = refreshActiveService()
-
-                                    if (success) {
-                                        connectionError = false
-                                        feedback = ""
-                                    } else {
-                                        feedback =
-                                            "Servidor disponível, mas não foi possível consultar o culto."
-                                    }
-
-                                } catch (_: Exception) {
-                                    feedback =
-                                        "Ainda não foi possível estabelecer conexão."
-                                } finally {
-                                    isConnecting = false
-                                }
-                            }
-                        },
-                        enabled = !isConnecting,
-                        modifier = Modifier.fillMaxWidth()
+                            showSettings = !showSettings
+                            colorDraft = accentHex
+                            feedback = ""
+                        }
                     ) {
                         Text(
-                            if (isConnecting) "Verificando..."
-                            else "Tentar novamente"
+                            text = if (showSettings) "← Voltar" else "⚙",
+                            color = accentColor,
+                            fontSize = if (showSettings) 14.sp else 25.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
 
-                if (feedback.isNotBlank()) {
+                Spacer(modifier = Modifier.height(28.dp))
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                if (showSettings) {
+
+                    // TELA DE CONFIGURAÇÕES.
+
+                    SectionTitle(
+                        title = "Configurações",
+                        accent = accentColor
+                    )
+
+                    Spacer(modifier = Modifier.height(22.dp))
+
+                    // CONEXÃO.
+                    SettingsCard {
+
+                        SectionTitle(
+                            title = "Conexão",
+                            accent = accentColor
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = "Servidor local",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = "Informe o endereço do computador que está executando o servidor ApostolicSync.",
+                            color = MutedColor,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        AccentTextField(
+                            value = serverUrl,
+                            onValueChange = {
+                                serverUrl = it
+
+                                preferences.edit()
+                                    .putString("server_url", it)
+                                    .apply()
+                            },
+                            label = "Endereço do servidor",
+                            placeholder = "http://192.168.0.105:8000",
+                            accent = accentColor,
+                            keyboardType = KeyboardType.Uri
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    connectToServer()
+                                }
+                            },
+                            enabled = !isConnecting,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accentColor,
+                                contentColor = Color.Black
+                            ),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                if (isConnecting) "Conectando..." else "Conectar ao servidor",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        if (isConnected) {
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            OutlinedButton(
+                                onClick = {
+                                    isConnected = false
+                                    connectionError = false
+                                    serviceId = null
+                                    feedback = "Desconectado."
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = ErrorColor
+                                )
+                            ) {
+                                Text("Desconectar")
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        ConnectionStatus(
+                            isConnected = isConnected,
+                            connectionError = connectionError,
+                            accent = accentColor
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    // APARÊNCIA.
+                    SettingsCard {
+
+                        SectionTitle(
+                            title = "Aparência",
+                            accent = accentColor
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = "Cor de destaque",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = "Escolha a cor utilizada nos botões, indicadores e textos de destaque.",
+                            color = MutedColor,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PresetColors.forEach { hex ->
+
+                                val color = parseAccentColor(hex) ?: DefaultAccent
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(29.dp)
+                                        .clip(CircleShape)
+                                        .background(color)
+                                        .border(
+                                            width = if (accentHex == hex) 3.dp else 1.dp,
+                                            color = if (accentHex == hex) {
+                                                Color.White
+                                            } else {
+                                                BorderColor
+                                            },
+                                            shape = CircleShape
+                                        )
+                                        .clickable {
+                                            applyAccentColor(hex)
+                                            feedback = "Cor salva com sucesso!"
+                                        }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        AccentTextField(
+                            value = colorDraft,
+                            onValueChange = { colorDraft = it },
+                            label = "Código hexadecimal",
+                            placeholder = "#80C878",
+                            accent = accentColor,
+                            keyboardType = KeyboardType.Ascii
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(accentColor)
+                                    .border(
+                                        1.dp,
+                                        Color.White.copy(alpha = 0.35f),
+                                        CircleShape
+                                    )
+                            )
+
+                            Text(
+                                text = "Pré-visualização da cor",
+                                color = MutedColor,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Button(
+                            onClick = {
+                                if (!applyAccentColor(colorDraft)) {
+                                    feedback =
+                                        "Código inválido. Utilize o formato #80C878."
+                                } else {
+                                    feedback = "Cor salva com sucesso!"
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accentColor,
+                                contentColor = Color.Black
+                            ),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                "Salvar aparência",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        TextButton(
+                            onClick = {
+                                applyAccentColor("#80C878")
+                                feedback = "Cor salva com sucesso!"
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Restaurar cor padrão",
+                                color = MutedColor,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
 
                     Text(
-                        text = feedback,
-                        color = if (feedback == "Enviado com sucesso!") {
-                            Color(0xFF81C784)
-                        } else {
-                            Color(0xFFE57373)
-                        },
-                        fontWeight = FontWeight.Medium
+                        text = "As configurações ficam salvas neste dispositivo.",
+                        color = MutedColor,
+                        fontSize = 11.sp,
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
                     )
+
+                    if (feedback.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Text(
+                            text = feedback,
+                            color = if (
+                                feedback.contains("sucesso") ||
+                                feedback.contains("estabelecida")
+                            ) accentColor else ErrorColor,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                } else {
+
+                    // TELA PRINCIPAL.
+
+                    ConnectionStatus(
+                        isConnected = isConnected,
+                        connectionError = connectionError,
+                        accent = accentColor
+                    )
+
+                    Spacer(modifier = Modifier.height(30.dp))
+
+                    SectionTitle(
+                        title = "Registro de música",
+                        accent = accentColor
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = "Envie uma música para o painel de controle.",
+                        color = MutedColor,
+                        fontSize = 12.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(55.dp))
+
+                    if (!isConnected) {
+
+                        SettingsCard {
+
+                            Text(
+                                text = "Servidor não conectado",
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Text(
+                                text = "Acesse as configurações para informar o endereço do servidor e estabelecer a conexão.",
+                                color = MutedColor,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp
+                            )
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Button(
+                                onClick = {
+                                    showSettings = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accentColor,
+                                    contentColor = Color.Black
+                                ),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    "Abrir configurações",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+
+                    AccentTextField(
+                        value = music,
+                        onValueChange = { music = it },
+                        label = "Música ou trecho",
+                        placeholder = "Digite o título ou um trecho da letra",
+                        accent = accentColor,
+                        enabled = isConnected && !connectionError,
+                        singleLine = false,
+                        minLines = 2,
+                        maxLines = 4
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+
+                        Checkbox(
+                            checked = isMedley,
+                            onCheckedChange = {
+                                isMedley = it
+
+                                if (!it) {
+                                    secondMusic = ""
+                                }
+                            },
+                            enabled = isConnected && !connectionError,
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = accentColor,
+                                checkmarkColor = Color.Black,
+                                uncheckedColor = MutedColor
+                            )
+                        )
+
+                        Text(
+                            text = "É um medley?",
+                            color = Color.White,
+                            fontSize = 14.sp
+                        )
+                    }
+
+                    if (isMedley) {
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        AccentTextField(
+                            value = secondMusic,
+                            onValueChange = { secondMusic = it },
+                            label = "Segunda música ou trecho",
+                            placeholder = "Digite o segundo título ou trecho",
+                            accent = accentColor,
+                            enabled = isConnected && !connectionError,
+                            singleLine = false,
+                            minLines = 2,
+                            maxLines = 4
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    AccentTextField(
+                        value = author,
+                        onValueChange = { author = it },
+                        label = "Autor",
+                        placeholder = "Nome do autor ou cantor",
+                        accent = accentColor,
+                        enabled = isConnected &&
+                                !connectionError &&
+                                !unknownAuthor
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+
+                        Checkbox(
+                            checked = unknownAuthor,
+                            onCheckedChange = {
+                                unknownAuthor = it
+
+                                if (it) {
+                                    author = ""
+                                }
+                            },
+                            enabled = isConnected && !connectionError,
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = accentColor,
+                                checkmarkColor = Color.Black,
+                                uncheckedColor = MutedColor
+                            )
+                        )
+
+                        Text(
+                            text = "Não sei informar",
+                            color = Color.White,
+                            fontSize = 14.sp
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    Button(
+                        onClick = {
+
+                            if (music.isBlank()) {
+                                feedback = "Informe a música ou o trecho."
+                                return@Button
+                            }
+
+                            if (isMedley && secondMusic.isBlank()) {
+                                feedback = "Informe a segunda música ou trecho."
+                                return@Button
+                            }
+
+                            if (!unknownAuthor && author.isBlank()) {
+                                feedback =
+                                    "Informe o autor ou marque 'Não sei informar'."
+                                return@Button
+                            }
+
+                            scope.launch {
+
+                                isSending = true
+                                feedback = ""
+
+                                try {
+                                    val activeResponse = getJson(
+                                        "${normalizedAddress()}/services/active"
+                                    )
+
+                                    val currentServiceId =
+                                        if (activeResponse.optBoolean("active")) {
+                                            activeResponse
+                                                .getJSONObject("service")
+                                                .getInt("id")
+                                        } else {
+                                            null
+                                        }
+
+                                    if (currentServiceId == null) {
+                                        serviceId = null
+                                        feedback = "Não há culto aberto no momento."
+                                        return@launch
+                                    }
+
+                                    serviceId = currentServiceId
+
+                                    val body = JSONObject().apply {
+                                        put("service_id", currentServiceId)
+                                        put("title", music.trim())
+
+                                        put(
+                                            "singer",
+                                            if (unknownAuthor) "" else author.trim()
+                                        )
+
+                                        put("is_medley", isMedley)
+
+                                        put(
+                                            "second_title",
+                                            if (isMedley) {
+                                                secondMusic.trim()
+                                            } else {
+                                                JSONObject.NULL
+                                            }
+                                        )
+                                    }
+
+                                    postJson(
+                                        "${normalizedAddress()}/songs",
+                                        body
+                                    )
+
+                                    author = ""
+                                    music = ""
+                                    secondMusic = ""
+                                    isMedley = false
+                                    unknownAuthor = false
+
+                                    feedback = "Enviado com sucesso!"
+
+                                } catch (e: Exception) {
+
+                                    feedback = when {
+                                        e.message?.contains("HTTP 409") == true ->
+                                            "Este culto já foi encerrado. Aguarde outro."
+
+                                        e.message?.contains("HTTP 422") == true ->
+                                            "Os dados enviados são inválidos. Confira os campos."
+
+                                        else ->
+                                            "Falha na conexão ou no envio. Verifique o servidor."
+                                    }
+
+                                    try {
+                                        getJson("${normalizedAddress()}/")
+                                    } catch (_: Exception) {
+                                        connectionError = true
+                                        serviceId = null
+                                    }
+
+                                } finally {
+                                    isSending = false
+                                }
+                            }
+                        },
+                        enabled = isConnected &&
+                                !connectionError &&
+                                !isSending,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accentColor,
+                            contentColor = Color.Black,
+                            disabledContainerColor = Color(0xFF333333),
+                            disabledContentColor = MutedColor
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            if (isSending) "Enviando..." else "Enviar música",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (connectionError) {
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    connectToServer()
+                                }
+                            },
+                            enabled = !isConnecting,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = accentColor
+                            )
+                        ) {
+                            Text(
+                                if (isConnecting) "Verificando..."
+                                else "Tentar novamente"
+                            )
+                        }
+                    }
+
+                    if (feedback.isNotBlank()) {
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Text(
+                            text = feedback,
+                            color = when {
+                                feedback == "Enviado com sucesso!" -> accentColor
+                                feedback.contains("sucesso") -> accentColor
+                                else -> ErrorColor
+                            },
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(30.dp))
 
-                TextButton(
-                    onClick = {
-                        isConnected = false
-                        connectionError = false
-                        serviceId = null
-                        feedback = ""
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Desconectar")
-                }
+                Text(
+                    text = "APOSTOLICSYNC",
+                    color = Color(0xFF444444),
+                    fontSize = 9.sp,
+                    letterSpacing = 2.sp,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }
+}
+
+@Composable
+private fun SettingsCard(
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF090909))
+            .border(
+                1.dp,
+                BorderColor,
+                RoundedCornerShape(14.dp)
+            )
+            .padding(18.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun ConnectionStatus(
+    isConnected: Boolean,
+    connectionError: Boolean,
+    accent: Color
+) {
+    val statusColor = when {
+        !isConnected -> MutedColor
+        connectionError -> WarningColor
+        else -> accent
+    }
+
+    val statusText = when {
+        !isConnected -> "Servidor não conectado"
+        connectionError -> "Conexão perdida. Tentando reconectar..."
+        else -> "Conexão estabelecida"
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(9.dp)
+                .clip(CircleShape)
+                .background(statusColor)
+        )
+
+        Text(
+            text = statusText,
+            color = statusColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun SectionTitle(
+    title: String,
+    accent: Color
+) {
+    Text(
+        text = title.uppercase(),
+        color = accent,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.5.sp
+    )
+}
+
+@Composable
+private fun AccentTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    accent: Color,
+    enabled: Boolean = true,
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+    maxLines: Int = 1,
+    keyboardType: KeyboardType = KeyboardType.Text
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        placeholder = { Text(placeholder) },
+        enabled = enabled,
+        singleLine = singleLine,
+        minLines = minLines,
+        maxLines = maxLines,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType
+        ),
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = accent,
+            unfocusedBorderColor = BorderColor,
+            focusedLabelColor = accent,
+            cursorColor = accent,
+            focusedTextColor = Color.White,
+            unfocusedTextColor = Color.White,
+            focusedPlaceholderColor = MutedColor,
+            unfocusedPlaceholderColor = MutedColor,
+            disabledBorderColor = BorderColor,
+            disabledTextColor = MutedColor,
+            disabledLabelColor = MutedColor
+        )
+    )
 }
 
 private suspend fun getJson(address: String): JSONObject {
