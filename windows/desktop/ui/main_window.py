@@ -3,7 +3,7 @@ import re
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QColor
 from PySide6.QtWidgets import (
     QApplication,
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QFrame,
     QLabel,
+    QPushButton,
     QStackedWidget,
     QFileDialog,
 )
@@ -25,6 +26,12 @@ from .settings import SettingsPage
 from .dialogs import AppDialog
 
 from ..services.settings import AppSettings
+from ..services.app_info import (
+    APP_NAME,
+    APP_VERSION,
+    DEVELOPER,
+    DOWNLOADS_URL,
+)
 from ..services.connection import ServerConnection
 from ..services.websocket_client import WebSocketClient
 
@@ -37,6 +44,7 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.pending_export_service_id = None
+        self.pending_history_txt_paths = []
         self.history_loaded = False
 
         self.api_connected = False
@@ -104,6 +112,45 @@ class MainWindow(QMainWindow):
         """)
 
         header.addWidget(self.connection_status)
+
+        self.update_button = QPushButton("Verificar atualizações")
+        self.update_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_button.setFont(app_font(9, weight=600))
+        self.update_button.setStyleSheet("""
+            QPushButton {
+                color: #FFFFFF;
+                background: #191919;
+                border: 1px solid #383838;
+                border-radius: 6px;
+                padding: 7px 12px;
+            }
+            QPushButton:hover {
+                background: #292929;
+                border-color: #80C878;
+            }
+        """)
+
+        header.addWidget(self.update_button)
+
+        self.about_button = QPushButton("Sobre")
+        self.about_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.about_button.setFont(app_font(9, weight=600))
+        self.about_button.setStyleSheet("""
+            QPushButton {
+                color: #FFFFFF;
+                background: #191919;
+                border: 1px solid #383838;
+                border-radius: 6px;
+                padding: 7px 12px;
+            }
+            QPushButton:hover {
+                background: #292929;
+                border-color: #80C878;
+            }
+        """)
+
+        self.about_button.clicked.connect(self.show_about)
+        header.addWidget(self.about_button)
         content_layout.addLayout(header)
 
         separator = QFrame()
@@ -184,6 +231,10 @@ class MainWindow(QMainWindow):
 
         self.settings_page.export_files_deleted.connect(
             self.remove_exported_files
+        )
+
+        self.settings_page.clear_history_requested.connect(
+            self.request_clear_history
         )
 
         self.dashboard.start_service_requested.connect(
@@ -295,7 +346,19 @@ class MainWindow(QMainWindow):
             "rename_service": (
                 "Não foi possível atualizar o nome do culto."
             ),
+            "clear_history": (
+                "Não foi possível limpar o histórico."
+            ),
         }
+
+        if action == "clear_history":
+            self.pending_history_txt_paths = []
+            self.settings_page.delete_logs_button.setEnabled(
+                not self.dashboard.service_active
+            )
+            self.settings_page.logs_status.setText(
+                "A limpeza não foi concluída."
+            )
 
         if action in ("check", "active"):
             self.statusBar().showMessage(
@@ -768,6 +831,68 @@ class MainWindow(QMainWindow):
             )
             self.load_history()
 
+        elif action == "clear_history":
+            deleted_services = int(
+                data.get("deleted_services", 0)
+            )
+            deleted_songs = int(
+                data.get("deleted_songs", 0)
+            )
+
+            deleted_txt = 0
+            txt_errors = []
+
+            for filename in self.pending_history_txt_paths:
+                path = Path(filename)
+
+                try:
+                    if path.is_file():
+                        path.unlink()
+                        deleted_txt += 1
+                except OSError as error:
+                    txt_errors.append(
+                        f"{path.name}: {error}"
+                    )
+
+            self.pending_history_txt_paths = []
+
+            self.exported_files.clear()
+            self.save_export_index()
+
+            self.dashboard.clear_songs()
+            self.history_page.set_services([])
+
+            self.settings_page.delete_logs_button.setEnabled(
+                not self.dashboard.service_active
+            )
+
+            self.settings_page.logs_status.setText(
+                f"Histórico limpo. {deleted_txt} arquivo(s) TXT apagado(s)."
+            )
+
+            self.load_history()
+            self.server.get_active_service()
+
+            message = (
+                f"{deleted_services} culto(s) removido(s).\n"
+                f"{deleted_songs} música(s) removida(s).\n"
+                f"{deleted_txt} arquivo(s) TXT apagado(s)."
+            )
+
+            if txt_errors:
+                message += (
+                    "\n\nAlguns TXT não puderam ser apagados:\n"
+                    + "\n".join(txt_errors[:5])
+                )
+
+            AppDialog.show(
+                self,
+                "Histórico limpo",
+                message,
+                self.accent,
+                danger=bool(txt_errors)
+            )
+
         elif action == "history_services":
             services = data or []
             visible_services = []
@@ -923,6 +1048,33 @@ class MainWindow(QMainWindow):
                 danger=True
             )
 
+    def request_clear_history(self, txt_paths):
+        if not self.server.connected:
+            self.settings_page.delete_logs_button.setEnabled(True)
+            AppDialog.show(
+                self,
+                "Servidor desconectado",
+                "Conecte-se ao servidor antes de limpar o histórico.",
+                self.accent,
+                danger=True
+            )
+            return
+
+        if self.dashboard.service_active:
+            self.settings_page.delete_logs_button.setEnabled(False)
+            AppDialog.show(
+                self,
+                "Culto em andamento",
+                "Encerre o culto antes de limpar o histórico.",
+                self.accent,
+                danger=True
+            )
+            return
+
+        self.pending_history_txt_paths = list(txt_paths)
+        self.settings_page.delete_logs_button.setEnabled(False)
+        self.server.clear_history()
+
     def remove_exported_files(self, deleted_paths):
         deleted = {
             str(Path(filename).resolve())
@@ -1056,6 +1208,26 @@ class MainWindow(QMainWindow):
     # ==================================================
     # FECHAMENTO DA JANELA
     # ==================================================
+
+    def show_about(self):
+        message = (
+            f"{APP_NAME}\\n"
+            f"Versão {APP_VERSION}\\n\\n"
+            f"Desenvolvido por {DEVELOPER}.\\n\\n"
+            "Aplicativo de organização e sincronização "
+            "de letras e músicas.\\n\\n"
+            "O portal de downloads será aberto no navegador."
+        )
+
+        confirmed = AppDialog.confirm(
+            self,
+            "Sobre o ApostolicSync",
+            message + "\\n\\nDeseja acessar o portal de downloads?",
+            self.accent
+        )
+
+        if confirmed:
+            QDesktopServices.openUrl(QUrl(DOWNLOADS_URL))
 
     def closeEvent(self, event):
         if hasattr(self, "websocket"):

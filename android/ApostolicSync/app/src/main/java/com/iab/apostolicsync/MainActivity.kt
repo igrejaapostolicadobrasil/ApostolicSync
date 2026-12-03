@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -353,25 +356,40 @@ fun ApostolicSyncScreen(context: Context) {
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 22.dp)
             ) {
+                // CABEÇALHO COM LOGO
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = "ApostolicSync",
-                            fontSize = 27.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.apostolicsync_icon2),
+                            contentDescription = "Logo ApostolicSync",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .size(52.dp)
                         )
-                        Text(
-                            text = "SISTEMA LOCAL",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp,
-                            color = MutedColor
-                        )
+
+                        Column {
+                            Text(
+                                text = "ApostolicSync",
+                                fontSize = 27.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "SISTEMA LOCAL",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 2.sp,
+                                color = MutedColor
+                            )
+                        }
                     }
 
                     TextButton(

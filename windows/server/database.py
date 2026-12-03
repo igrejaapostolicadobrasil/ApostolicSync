@@ -75,3 +75,48 @@ def initialize_database():
             """)
 
         connection.commit()
+
+
+def clear_history():
+    """
+    Apaga músicas e cultos em uma única transação.
+    Não permite a limpeza enquanto houver culto ativo.
+    Reinicia os IDs das duas tabelas.
+    """
+    with get_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+
+        active = connection.execute("""
+            SELECT id
+            FROM services
+            WHERE end_time IS NULL
+            LIMIT 1
+        """).fetchone()
+
+        if active:
+            raise RuntimeError(
+                "Encerre o culto ativo antes de limpar o histórico."
+            )
+
+        deleted_songs = connection.execute(
+            "SELECT COUNT(*) FROM songs"
+        ).fetchone()[0]
+
+        deleted_services = connection.execute(
+            "SELECT COUNT(*) FROM services"
+        ).fetchone()[0]
+
+        connection.execute("DELETE FROM songs")
+        connection.execute("DELETE FROM services")
+
+        connection.execute("""
+            DELETE FROM sqlite_sequence
+            WHERE name IN ('songs', 'services')
+        """)
+
+        connection.commit()
+
+    return {
+        "deleted_services": deleted_services,
+        "deleted_songs": deleted_songs
+    }

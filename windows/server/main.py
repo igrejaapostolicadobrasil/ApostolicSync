@@ -3,7 +3,7 @@ from datetime import datetime
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
-from database import get_connection, initialize_database
+from database import get_connection, initialize_database, clear_history
 
 
 app = FastAPI(title="ApostolicSync")
@@ -78,6 +78,10 @@ class SongRequest(BaseModel):
 
 class ServiceNameRequest(BaseModel):
     name: str
+
+
+class ClearHistoryRequest(BaseModel):
+    confirm: bool = False
 
 
 # ============================================================
@@ -264,6 +268,37 @@ async def close_service(service_id: int):
         "message": "Culto encerrado com sucesso",
         "service_id": service_id,
         "end_time": end_time
+    }
+
+
+# ============================================================
+# LIMPAR HISTÓRICO
+# ============================================================
+
+@app.post("/services/history/clear")
+async def clear_services_history(request: ClearHistoryRequest):
+    if request.confirm is not True:
+        raise HTTPException(
+            status_code=400,
+            detail="A confirmação da limpeza é obrigatória"
+        )
+
+    try:
+        result = clear_history()
+    except RuntimeError as error:
+        raise HTTPException(
+            status_code=409,
+            detail=str(error)
+        )
+
+    await manager.broadcast({
+        "type": "history_cleared",
+        **result
+    })
+
+    return {
+        "message": "Histórico apagado com sucesso",
+        **result
     }
 
 

@@ -3,13 +3,14 @@ import time
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtCore import QObject, QThread, Signal, QLockFile
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .ui.main_window import MainWindow
 from .ui.theme import build_stylesheet, DEFAULT_ACCENT
 from .ui.dialogs import AppDialog
 from .services.settings import AppSettings
+from .services.update_controller import UpdateController
 
 
 class ServerOperationWorker(QThread):
@@ -97,9 +98,18 @@ class ServerController(QObject):
 
     def shutdown(self):
         worker = self.worker
+
         if worker is not None and worker.isRunning():
-            worker.wait(15000)
-        self.stop_callback()
+            worker.wait(45000)
+
+            # Nunca encerrar o servidor enquanto a thread ainda opera.
+            if worker.isRunning():
+                worker.wait()
+
+        try:
+            return self.stop_callback()
+        except Exception:
+            return False
 
 
 def handle_server_action(action, controller, window):
@@ -146,6 +156,26 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ApostolicSync")
     app.setOrganizationName("Igreja Apostólica do Brasil")
+    lock_directory = Path.home() / "AppData" / "Local" / "ApostolicSync"
+    try:
+        lock_directory.mkdir(parents=True, exist_ok=True)
+        instance_lock = QLockFile(str(lock_directory / "app.lock"))
+
+        if not instance_lock.tryLock(1000):
+            QMessageBox.information(
+                None,
+                "ApostolicSync já está aberto",
+                "Já existe uma instância do ApostolicSync em execução."
+            )
+            return 0
+
+    except OSError as error:
+        QMessageBox.critical(
+            None,
+            "Erro de inicialização",
+            f"Não foi possível proteger a execução do aplicativo:\n{error}"
+        )
+        return 1
     app.setStyleSheet(build_stylesheet(DEFAULT_ACCENT))
 
     settings = AppSettings()
@@ -167,38 +197,95 @@ def main():
     server_state = {"server": None, "thread": None, "error": None}
 
     def start_server():
-        port = int(settings.get_port())
+        try:
+            port = int(settings.get_port())
+        except (TypeError, ValueError):
+            return False, "A porta configurada é inválida."
+
+        if not 1 <= port <= 65535:
+            return False, "A porta deve estar entre 1 e 65535."
+
         current_thread = server_state["thread"]
+        current_server = server_state["server"]
+
         if current_thread is not None and current_thread.is_alive():
-            return True, f"Servidor já está funcionando na porta {port}."
+            if current_server is not None and current_server.started:
+                return True, f"Servidor já está funcionando na porta {port}."
 
+            return False, (
+                "A instância anterior do servidor ainda está encerrando. "
+                "Aguarde alguns segundos antes de tentar novamente."
+            )
+
+        server_state["server"] = None
+        server_state["thread"] = None
         server_state["error"] = None
-        config = uvicorn.Config("main:app", host="0.0.0.0", port=port, log_level="info")
-        server = uvicorn.Server(config)
 
-        def run():
-            try:
-                server.run()
-            except Exception as error:
-                server_state["error"] = error
+        try:
+            config = uvicorn.Config(
+                "main:app",
+                host="0.0.0.0",
+                port=port,
+                log_level="info"
+            )
+            server = uvicorn.Server(config)
 
-        thread = threading.Thread(target=run, daemon=True, name="ApostolicSyncServer")
-        server_state["server"] = server
-        server_state["thread"] = thread
-        thread.start()
+            def run():
+                try:
+                    server.run()
+                except Exception as error:
+                    server_state["error"] = error
+
+            thread = threading.Thread(
+                target=run,
+                daemon=True,
+                name="ApostolicSyncServer"
+            )
+
+            server_state["server"] = server
+            server_state["thread"] = thread
+            thread.start()
+
+        except Exception as error:
+            server_state["server"] = None
+            server_state["thread"] = None
+            return False, f"Falha ao preparar o servidor: {error}"
 
         timeout = time.monotonic() + 12
+
         while time.monotonic() < timeout:
             if server.started:
                 return True, f"Servidor funcionando na porta {port}."
+
             if not thread.is_alive():
                 error = server_state["error"]
-                return False, str(error) if error else "O servidor encerrou antes de concluir a inicialização."
+
+                server_state["server"] = None
+                server_state["thread"] = None
+
+                return False, (
+                    f"Falha ao iniciar o servidor: {error}"
+                    if error
+                    else "O servidor encerrou antes de concluir a inicialização."
+                )
+
             time.sleep(0.05)
 
         server.should_exit = True
-        thread.join(timeout=5)
-        return False, f"O servidor não conseguiu iniciar na porta {port} dentro do tempo esperado."
+        thread.join(timeout=8)
+
+        if not thread.is_alive():
+            server_state["server"] = None
+            server_state["thread"] = None
+            return False, (
+                f"O servidor excedeu o tempo de inicialização na porta {port}. "
+                "O processo foi encerrado."
+            )
+
+        return False, (
+            f"O servidor não iniciou na porta {port} dentro do tempo esperado "
+            "e ainda está encerrando. Aguarde antes de tentar novamente."
+        )
 
     def stop_server():
         server = server_state["server"]
@@ -230,9 +317,12 @@ def main():
     window.settings_page.set_server_status("running", "Servidor em execução.")
     window.show()
 
-    app.aboutToQuit.connect(controller.shutdown)
-    return app.exec()
+    update_controller = UpdateController(window, app)
 
+    app.aboutToQuit.connect(controller.shutdown)
+    app.aboutToQuit.connect(update_controller.shutdown)
+
+    return app.exec()
 
 if __name__ == "__main__":
     sys.exit(main())

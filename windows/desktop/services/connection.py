@@ -198,6 +198,14 @@ class ServerConnection(QObject):
     def get_active_service(self):
         self.request("active", "/services/active")
 
+    def clear_history(self):
+        self.request(
+            "clear_history",
+            "/services/history/clear",
+            "POST",
+            {"confirm": True}
+        )
+
     def get_services(self):
         self.request("history_services", "/services")
 
@@ -304,12 +312,13 @@ class ServerConnection(QObject):
             "export_songs",
             "history_services",
             "history_songs",
-            "rename_service"
+            "rename_service",
+            "clear_history"
         ):
             self.operation_succeeded.emit(
                 action,
                 data
             )
 
-            if action in ("open", "close", "rename_service"):
+            if action in ("open", "close", "rename_service", "clear_history"):
                 self.get_active_service()

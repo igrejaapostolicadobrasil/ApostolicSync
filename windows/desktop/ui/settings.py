@@ -34,6 +34,7 @@ class SettingsPage(QWidget):
     accent_changed = Signal(str)
     server_url_changed = Signal(str)
     export_files_deleted = Signal(list)
+    clear_history_requested = Signal(list)
     server_action_requested = Signal(str)
 
     def __init__(self):
@@ -273,9 +274,14 @@ class SettingsPage(QWidget):
 
     def set_service_active(self, active):
         self.service_active = bool(active)
+    
+        if hasattr(self, "delete_logs_button"):
+            self.delete_logs_button.setEnabled(
+                not self.service_active
+            )
 
     def build_logs_section(self):
-        card, layout = self.make_card_layout("Registros e arquivos", "Defina onde os arquivos TXT dos cultos serão armazenados.")
+        card, layout = self.make_card_layout("Registros e arquivos", "Gerencie os TXT e limpe todo o histórico armazenado.")
         layout.addWidget(self.make_label("PASTA DE EXPORTAÇÃO", 8, True, MUTED))
         self.logs_directory_label = QLineEdit()
         self.logs_directory_label.setReadOnly(True)
@@ -285,7 +291,7 @@ class SettingsPage(QWidget):
         buttons.setSpacing(10)
         self.choose_logs_button = QPushButton("Escolher pasta")
         self.open_logs_button = QPushButton("Abrir pasta")
-        self.delete_logs_button = QPushButton("Apagar TXT")
+        self.delete_logs_button = QPushButton("Limpar histórico e TXT")
         for button in (self.choose_logs_button, self.open_logs_button, self.delete_logs_button):
             button.setMinimumWidth(110)
         self.style_button(self.choose_logs_button)
@@ -339,37 +345,66 @@ class SettingsPage(QWidget):
             AppDialog.show(self, "Erro ao abrir pasta", f"Não foi possível abrir a pasta.\n\n{error}", self.accent, danger=True)
 
     def delete_logs(self):
+        if self.service_active:
+            AppDialog.show(
+                self,
+                "Culto em andamento",
+                "Encerre o culto antes de limpar o histórico.",
+                self.accent,
+                danger=True
+            )
+            return
+    
         directory = self.get_logs_directory()
+    
         try:
-            if not directory.exists():
-                AppDialog.show(self, "Nenhum registro encontrado", "A pasta de registros ainda não existe.", self.accent)
-                return
-            files = [file for file in directory.iterdir() if file.is_file() and file.suffix.lower() == ".txt"]
-            if not files:
-                AppDialog.show(self, "Pasta vazia", "Não há arquivos TXT para apagar nesta pasta.", self.accent)
-                return
-            confirmed = AppDialog.confirm(self, "Apagar registros", f"Foram encontrados {len(files)} arquivo(s) TXT.\n\nDeseja apagar permanentemente esses arquivos?\n\nEssa ação não poderá ser desfeita.", self.accent, danger=True)
+            files = []
+    
+            if directory.exists():
+                files = [
+                    file for file in directory.iterdir()
+                    if file.is_file()
+                    and file.suffix.lower() == ".txt"
+                ]
+    
+            message = (
+                "Esta operação apagará permanentemente:\n\n"
+                "• Todos os cultos armazenados no banco de dados\n"
+                "• Todas as músicas do histórico\n"
+                f"• {len(files)} arquivo(s) TXT encontrado(s)\n\n"
+                "Os IDs dos cultos e das músicas serão reiniciados.\n"
+                "Essa ação não poderá ser desfeita.\n\n"
+                "Deseja continuar?"
+            )
+    
+            confirmed = AppDialog.confirm(
+                self,
+                "Limpar todo o histórico",
+                message,
+                self.accent,
+                danger=True
+            )
+    
             if not confirmed:
                 return
-            deleted = 0
-            errors = []
-            deleted_paths = []
-            for file in files:
-                try:
-                    file.unlink()
-                    deleted += 1
-                    deleted_paths.append(str(file.resolve()))
-                except OSError as error:
-                    errors.append(f"{file.name}: {error}")
-            if deleted_paths:
-                self.export_files_deleted.emit(deleted_paths)
-            if errors:
-                AppDialog.show(self, "Exclusão parcialmente concluída", f"{deleted} arquivo(s) apagado(s).\n\nAlguns arquivos não puderam ser excluídos:\n" + "\n".join(errors[:5]), self.accent, danger=True)
-            else:
-                AppDialog.show(self, "Registros apagados", f"{deleted} arquivo(s) TXT foram apagados.", self.accent)
-            self.logs_status.setText(f"{deleted} arquivo(s) TXT apagado(s).")
+    
+            paths = [str(file.resolve()) for file in files]
+    
+            self.delete_logs_button.setEnabled(False)
+            self.logs_status.setText(
+                "Aguardando confirmação do servidor..."
+            )
+    
+            self.clear_history_requested.emit(paths)
+    
         except OSError as error:
-            AppDialog.show(self, "Erro ao apagar registros", f"Não foi possível apagar os arquivos.\n\n{error}", self.accent, danger=True)
+            AppDialog.show(
+                self,
+                "Erro ao acessar registros",
+                f"Não foi possível verificar os arquivos TXT.\n\n{error}",
+                self.accent,
+                danger=True
+            )
 
     def save_settings(self):
         self.store.set_accent(self.accent)
