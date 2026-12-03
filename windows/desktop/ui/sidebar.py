@@ -1,11 +1,13 @@
 
 import socket
+import sys
+from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal, QByteArray
 from PySide6.QtGui import QIcon, QPixmap, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QFrame, QVBoxLayout, QLabel, QSizePolicy
+    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QSizePolicy
 )
 
 from .components import SidebarButton
@@ -60,6 +62,16 @@ ICONS = {
 }
 
 
+def resource_path(relative_path):
+    """Localiza recursos tanto no projeto quanto no executável."""
+    if getattr(sys, "frozen", False):
+        base_path = Path(sys._MEIPASS)
+    else:
+        base_path = Path(__file__).resolve().parents[3]
+
+    return base_path / relative_path
+
+
 def create_icon(svg_source, size=22):
     renderer = QSvgRenderer(
         QByteArray(svg_source.encode("utf-8"))
@@ -99,16 +111,50 @@ class Sidebar(QFrame):
         layout.setContentsMargins(17, 25, 17, 20)
         layout.setSpacing(8)
 
+        # Cabeçalho com logo e nome
+        brand_layout = QHBoxLayout()
+        brand_layout.setContentsMargins(0, 0, 0, 0)
+        brand_layout.setSpacing(9)
+
+        self.logo_label = QLabel()
+        self.logo_label.setFixedSize(38, 38)
+        self.logo_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+        self.logo_label.setStyleSheet(
+            "background: transparent; border: none;"
+        )
+
+        logo_path = resource_path(
+            "branding/apostolicsync_icon.jpg"
+        )
+
+        logo_pixmap = QPixmap(str(logo_path))
+
+        if not logo_pixmap.isNull():
+            logo_pixmap = logo_pixmap.scaled(
+                38,
+                38,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+            self.logo_label.setPixmap(logo_pixmap)
+
         brand = QLabel("ApostolicSync")
         brand.setFont(app_font(17, weight=700))
         brand.setStyleSheet(
             "color: #FFFFFF; background: transparent;"
         )
 
+        brand_layout.addWidget(self.logo_label)
+        brand_layout.addWidget(brand)
+        brand_layout.addStretch()
+
+        layout.addLayout(brand_layout)
+
         self.subtitle = QLabel("SISTEMA LOCAL")
         self.subtitle.setFont(app_font(8, weight=600))
 
-        layout.addWidget(brand)
         layout.addWidget(self.subtitle)
         layout.addSpacing(34)
 

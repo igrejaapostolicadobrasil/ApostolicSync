@@ -1,7 +1,9 @@
+
 package com.iab.apostolicsync
 
 import android.content.Context
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -49,26 +51,14 @@ private val ErrorColor = Color(0xFFE65A5A)
 private val WarningColor = Color(0xFFE6B85C)
 
 private val PresetColors = listOf(
-    "#80C878",
-    "#4488FF",
-    "#B06CFF",
-    "#FF9F43",
-    "#FF5C8A",
-    "#E65A5A",
-    "#35C9B5",
-    "#F0C75E",
-    "#FFFFFF",
-    "#AAAAAA"
+    "#80C878", "#4488FF", "#B06CFF", "#FF9F43", "#FF5C8A",
+    "#E65A5A", "#35C9B5", "#F0C75E", "#FFFFFF", "#AAAAAA"
 )
 
 private fun parseAccentColor(value: String): Color? {
     return try {
         val hex = value.trim().removePrefix("#")
-
-        if (!hex.matches(Regex("^[0-9a-fA-F]{6}$"))) {
-            return null
-        }
-
+        if (!hex.matches(Regex("^[0-9a-fA-F]{6}$"))) return null
         Color(android.graphics.Color.parseColor("#$hex"))
     } catch (_: Exception) {
         null
@@ -93,53 +83,59 @@ private fun darkColors(accent: Color) = darkColorScheme(
 
 class MainActivity : ComponentActivity() {
 
+    @Suppress("DEPRECATION")
+    private fun enableImmersiveMode() {
+        window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        or View.SYSTEM_UI_FLAG_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         window.statusBarColor = android.graphics.Color.BLACK
         window.navigationBarColor = android.graphics.Color.BLACK
-        window.decorView.systemUiVisibility = 0
+
+        enableImmersiveMode()
+
+        window.decorView.setOnSystemUiVisibilityChangeListener {
+            enableImmersiveMode()
+        }
 
         setContent {
             ApostolicSyncScreen(applicationContext)
         }
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enableImmersiveMode()
+    }
 }
 
 @Composable
 fun ApostolicSyncScreen(context: Context) {
-
     val preferences = remember {
-        context.getSharedPreferences(
-            "apostolicsync",
-            Context.MODE_PRIVATE
-        )
+        context.getSharedPreferences("apostolicsync", Context.MODE_PRIVATE)
     }
 
     var serverUrl by remember {
-        mutableStateOf(
-            preferences.getString("server_url", "") ?: ""
-        )
+        mutableStateOf(preferences.getString("server_url", "") ?: "")
     }
-
     var accentHex by remember {
-        mutableStateOf(
-            preferences.getString("accent_color", "#80C878") ?: "#80C878"
-        )
+        mutableStateOf(preferences.getString("accent_color", "#80C878") ?: "#80C878")
     }
-
-    var colorDraft by remember {
-        mutableStateOf(accentHex)
-    }
-
+    var colorDraft by remember { mutableStateOf(accentHex) }
     var accentColor by remember {
-        mutableStateOf(
-            parseAccentColor(accentHex) ?: DefaultAccent
-        )
+        mutableStateOf(parseAccentColor(accentHex) ?: DefaultAccent)
     }
 
     var showSettings by remember { mutableStateOf(false) }
-
     var isConnected by remember { mutableStateOf(false) }
     var isConnecting by remember { mutableStateOf(false) }
     var isSending by remember { mutableStateOf(false) }
@@ -168,14 +164,9 @@ fun ApostolicSyncScreen(context: Context) {
 
     fun normalizedAddress(): String {
         var address = serverUrl.trim().trimEnd('/')
-
-        if (
-            !address.startsWith("http://") &&
-            !address.startsWith("https://")
-        ) {
+        if (!address.startsWith("http://") && !address.startsWith("https://")) {
             address = "http://$address"
         }
-
         return address
     }
 
@@ -187,26 +178,17 @@ fun ApostolicSyncScreen(context: Context) {
         colorDraft = normalized
         accentColor = parsed
 
-        preferences.edit()
-            .putString("accent_color", normalized)
-            .apply()
-
+        preferences.edit().putString("accent_color", normalized).apply()
         return true
     }
 
     suspend fun refreshActiveService(): Boolean {
         return refreshMutex.withLock {
             try {
-                val response = getJson(
-                    "${normalizedAddress()}/services/active"
-                )
-
+                val response = getJson("${normalizedAddress()}/services/active")
                 serviceId = if (response.optBoolean("active")) {
                     response.getJSONObject("service").getInt("id")
-                } else {
-                    null
-                }
-
+                } else null
                 true
             } catch (_: Exception) {
                 serviceId = null
@@ -226,36 +208,24 @@ fun ApostolicSyncScreen(context: Context) {
 
         return try {
             val address = normalizedAddress()
-
             getJson("$address/")
 
-            val activeResponse = getJson(
-                "$address/services/active"
-            )
-
+            val activeResponse = getJson("$address/services/active")
             serviceId = if (activeResponse.optBoolean("active")) {
                 activeResponse.getJSONObject("service").getInt("id")
-            } else {
-                null
-            }
+            } else null
 
-            preferences.edit()
-                .putString("server_url", serverUrl.trim())
-                .apply()
+            preferences.edit().putString("server_url", serverUrl.trim()).apply()
 
             connectionError = false
             isConnected = true
             feedback = "Conexão estabelecida."
-
             true
         } catch (_: Exception) {
             isConnected = false
             connectionError = true
             serviceId = null
-
-            feedback =
-                "Não foi possível conectar. Verifique o endereço e o servidor."
-
+            feedback = "Não foi possível conectar. Verifique o endereço e o servidor."
             false
         } finally {
             isConnecting = false
@@ -269,28 +239,21 @@ fun ApostolicSyncScreen(context: Context) {
             feedback == "Cor salva com sucesso!"
         ) {
             delay(10_000)
-
             if (
                 feedback == "Enviado com sucesso!" ||
                 feedback == "Conexão estabelecida." ||
                 feedback == "Cor salva com sucesso!"
-            ) {
-                feedback = ""
-            }
+            ) feedback = ""
         }
     }
 
-    // WebSocket e reconexão automática.
     LaunchedEffect(isConnected, serverUrl) {
-
         if (!isConnected) return@LaunchedEffect
 
         val address = normalizedAddress()
-
         val websocketAddress = when {
             address.startsWith("https://") ->
                 address.replaceFirst("https://", "wss://") + "/ws"
-
             else ->
                 address.replaceFirst("http://", "ws://") + "/ws"
         }
@@ -299,61 +262,36 @@ fun ApostolicSyncScreen(context: Context) {
 
         try {
             while (isActive) {
-
                 val connectionClosed = CompletableDeferred<Unit>()
-
-                val request = Request.Builder()
-                    .url(websocketAddress)
-                    .build()
+                val request = Request.Builder().url(websocketAddress).build()
 
                 currentSocket = httpClient.newWebSocket(
                     request,
                     object : WebSocketListener() {
-
-                        override fun onOpen(
-                            webSocket: WebSocket,
-                            response: Response
-                        ) {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
                             scope.launch {
                                 connectionError = false
                                 refreshActiveService()
                             }
                         }
 
-                        override fun onMessage(
-                            webSocket: WebSocket,
-                            text: String
-                        ) {
+                        override fun onMessage(webSocket: WebSocket, text: String) {
                             try {
                                 val event = JSONObject(text)
                                 val eventType = event.optString("type")
-
-                                if (
-                                    eventType == "service_opened" ||
-                                    eventType == "service_closed"
-                                ) {
-                                    scope.launch {
-                                        refreshActiveService()
-                                    }
+                                if (eventType == "service_opened" || eventType == "service_closed") {
+                                    scope.launch { refreshActiveService() }
                                 }
                             } catch (_: Exception) {
-                                // Ignora mensagens inválidas.
                             }
                         }
 
-                        override fun onClosed(
-                            webSocket: WebSocket,
-                            code: Int,
-                            reason: String
-                        ) {
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                             scope.launch {
                                 connectionError = true
                                 serviceId = null
                             }
-
-                            if (!connectionClosed.isCompleted) {
-                                connectionClosed.complete(Unit)
-                            }
+                            if (!connectionClosed.isCompleted) connectionClosed.complete(Unit)
                         }
 
                         override fun onFailure(
@@ -365,16 +303,12 @@ fun ApostolicSyncScreen(context: Context) {
                                 connectionError = true
                                 serviceId = null
                             }
-
-                            if (!connectionClosed.isCompleted) {
-                                connectionClosed.complete(Unit)
-                            }
+                            if (!connectionClosed.isCompleted) connectionClosed.complete(Unit)
                         }
                     }
                 )
 
                 connectionClosed.await()
-
                 currentSocket?.cancel()
                 currentSocket = null
 
@@ -389,20 +323,16 @@ fun ApostolicSyncScreen(context: Context) {
         }
     }
 
-    // Monitoramento da conexão HTTP.
     LaunchedEffect(isConnected, serverUrl) {
-
         if (!isConnected) return@LaunchedEffect
 
         while (isActive) {
-
             try {
                 getJson("${normalizedAddress()}/services/active")
             } catch (_: Exception) {
                 connectionError = true
                 serviceId = null
             }
-
             delay(2000)
         }
     }
@@ -416,26 +346,18 @@ fun ApostolicSyncScreen(context: Context) {
     }
 
     MaterialTheme(colorScheme = darkColors(accentColor)) {
-
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = BackgroundBlack
-        ) {
-
+        Surface(modifier = Modifier.fillMaxSize(), color = BackgroundBlack) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp, vertical = 22.dp)
             ) {
-
-                // Cabeçalho principal.
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-
                     Column {
                         Text(
                             text = "ApostolicSync",
@@ -443,7 +365,6 @@ fun ApostolicSyncScreen(context: Context) {
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
-
                         Text(
                             text = "SISTEMA LOCAL",
                             fontSize = 10.sp,
@@ -472,24 +393,11 @@ fun ApostolicSyncScreen(context: Context) {
                 Spacer(modifier = Modifier.height(28.dp))
 
                 if (showSettings) {
-
-                    // TELA DE CONFIGURAÇÕES.
-
-                    SectionTitle(
-                        title = "Configurações",
-                        accent = accentColor
-                    )
-
+                    SectionTitle("Configurações", accentColor)
                     Spacer(modifier = Modifier.height(22.dp))
 
-                    // CONEXÃO.
                     SettingsCard {
-
-                        SectionTitle(
-                            title = "Conexão",
-                            accent = accentColor
-                        )
-
+                        SectionTitle("Conexão", accentColor)
                         Spacer(modifier = Modifier.height(10.dp))
 
                         Text(
@@ -498,7 +406,6 @@ fun ApostolicSyncScreen(context: Context) {
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
                         )
-
                         Spacer(modifier = Modifier.height(6.dp))
 
                         Text(
@@ -507,36 +414,25 @@ fun ApostolicSyncScreen(context: Context) {
                             fontSize = 12.sp,
                             lineHeight = 18.sp
                         )
-
                         Spacer(modifier = Modifier.height(18.dp))
 
                         AccentTextField(
                             value = serverUrl,
                             onValueChange = {
                                 serverUrl = it
-
-                                preferences.edit()
-                                    .putString("server_url", it)
-                                    .apply()
+                                preferences.edit().putString("server_url", it).apply()
                             },
                             label = "Endereço do servidor",
                             placeholder = "http://192.168.0.105:8000",
                             accent = accentColor,
                             keyboardType = KeyboardType.Uri
                         )
-
                         Spacer(modifier = Modifier.height(14.dp))
 
                         Button(
-                            onClick = {
-                                scope.launch {
-                                    connectToServer()
-                                }
-                            },
+                            onClick = { scope.launch { connectToServer() } },
                             enabled = !isConnecting,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accentColor,
                                 contentColor = Color.Black
@@ -550,9 +446,7 @@ fun ApostolicSyncScreen(context: Context) {
                         }
 
                         if (isConnected) {
-
                             Spacer(modifier = Modifier.height(12.dp))
-
                             OutlinedButton(
                                 onClick = {
                                     isConnected = false
@@ -562,33 +456,20 @@ fun ApostolicSyncScreen(context: Context) {
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = ErrorColor
-                                )
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorColor)
                             ) {
                                 Text("Desconectar")
                             }
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
-
-                        ConnectionStatus(
-                            isConnected = isConnected,
-                            connectionError = connectionError,
-                            accent = accentColor
-                        )
+                        ConnectionStatus(isConnected, connectionError, accentColor)
                     }
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    // APARÊNCIA.
                     SettingsCard {
-
-                        SectionTitle(
-                            title = "Aparência",
-                            accent = accentColor
-                        )
-
+                        SectionTitle("Aparência", accentColor)
                         Spacer(modifier = Modifier.height(10.dp))
 
                         Text(
@@ -597,7 +478,6 @@ fun ApostolicSyncScreen(context: Context) {
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
                         )
-
                         Spacer(modifier = Modifier.height(6.dp))
 
                         Text(
@@ -606,7 +486,6 @@ fun ApostolicSyncScreen(context: Context) {
                             fontSize = 12.sp,
                             lineHeight = 18.sp
                         )
-
                         Spacer(modifier = Modifier.height(18.dp))
 
                         Row(
@@ -615,9 +494,7 @@ fun ApostolicSyncScreen(context: Context) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             PresetColors.forEach { hex ->
-
                                 val color = parseAccentColor(hex) ?: DefaultAccent
-
                                 Box(
                                     modifier = Modifier
                                         .size(29.dp)
@@ -625,11 +502,7 @@ fun ApostolicSyncScreen(context: Context) {
                                         .background(color)
                                         .border(
                                             width = if (accentHex == hex) 3.dp else 1.dp,
-                                            color = if (accentHex == hex) {
-                                                Color.White
-                                            } else {
-                                                BorderColor
-                                            },
+                                            color = if (accentHex == hex) Color.White else BorderColor,
                                             shape = CircleShape
                                         )
                                         .clickable {
@@ -650,26 +523,19 @@ fun ApostolicSyncScreen(context: Context) {
                             accent = accentColor,
                             keyboardType = KeyboardType.Ascii
                         )
-
                         Spacer(modifier = Modifier.height(12.dp))
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-
                             Box(
                                 modifier = Modifier
                                     .size(30.dp)
                                     .clip(CircleShape)
                                     .background(accentColor)
-                                    .border(
-                                        1.dp,
-                                        Color.White.copy(alpha = 0.35f),
-                                        CircleShape
-                                    )
+                                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
                             )
-
                             Text(
                                 text = "Pré-visualização da cor",
                                 color = MutedColor,
@@ -682,25 +548,19 @@ fun ApostolicSyncScreen(context: Context) {
                         Button(
                             onClick = {
                                 if (!applyAccentColor(colorDraft)) {
-                                    feedback =
-                                        "Código inválido. Utilize o formato #80C878."
+                                    feedback = "Código inválido. Utilize o formato #80C878."
                                 } else {
                                     feedback = "Cor salva com sucesso!"
                                 }
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp),
+                            modifier = Modifier.fillMaxWidth().height(46.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = accentColor,
                                 contentColor = Color.Black
                             ),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text(
-                                "Salvar aparência",
-                                fontWeight = FontWeight.Bold
-                            )
+                            Text("Salvar aparência", fontWeight = FontWeight.Bold)
                         }
 
                         TextButton(
@@ -710,16 +570,11 @@ fun ApostolicSyncScreen(context: Context) {
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                "Restaurar cor padrão",
-                                color = MutedColor,
-                                fontSize = 12.sp
-                            )
+                            Text("Restaurar cor padrão", color = MutedColor, fontSize = 12.sp)
                         }
                     }
 
                     Spacer(modifier = Modifier.height(18.dp))
-
                     Text(
                         text = "As configurações ficam salvas neste dispositivo.",
                         color = MutedColor,
@@ -729,7 +584,6 @@ fun ApostolicSyncScreen(context: Context) {
 
                     if (feedback.isNotBlank()) {
                         Spacer(modifier = Modifier.height(14.dp))
-
                         Text(
                             text = feedback,
                             color = if (
@@ -739,60 +593,46 @@ fun ApostolicSyncScreen(context: Context) {
                             fontSize = 12.sp
                         )
                     }
-
                 } else {
-
-                    // TELA PRINCIPAL.
-
-                    ConnectionStatus(
-                        isConnected = isConnected,
-                        connectionError = connectionError,
-                        accent = accentColor
-                    )
-
+                    ConnectionStatus(isConnected, connectionError, accentColor)
                     Spacer(modifier = Modifier.height(30.dp))
 
-                    SectionTitle(
-                        title = "Registro de música",
-                        accent = accentColor
-                    )
+                    SectionTitle("Bem vindo!", accentColor)
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
+                        Text(
+                            text = "Digite sua música e o autor",
+                            color = Color.White,
+                            fontSize = 108.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            lineHeight = 90.sp
+                        )
+                    }
 
-                    Text(
-                        text = "Envie uma música para o painel de controle.",
-                        color = MutedColor,
-                        fontSize = 12.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(55.dp))
+                    Spacer(modifier = Modifier.height(28.dp))
 
                     if (!isConnected) {
-
                         SettingsCard {
-
                             Text(
                                 text = "Servidor não conectado",
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp
                             )
-
                             Spacer(modifier = Modifier.height(6.dp))
-
                             Text(
                                 text = "Acesse as configurações para informar o endereço do servidor e estabelecer a conexão.",
                                 color = MutedColor,
                                 fontSize = 12.sp,
                                 lineHeight = 18.sp
                             )
-
                             Spacer(modifier = Modifier.height(12.dp))
-
                             Button(
-                                onClick = {
-                                    showSettings = true
-                                },
+                                onClick = { showSettings = true },
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = accentColor,
@@ -800,13 +640,9 @@ fun ApostolicSyncScreen(context: Context) {
                                 ),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
-                                Text(
-                                    "Abrir configurações",
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Text("Abrir configurações", fontWeight = FontWeight.Bold)
                             }
                         }
-
                         Spacer(modifier = Modifier.height(20.dp))
                     }
 
@@ -824,18 +660,12 @@ fun ApostolicSyncScreen(context: Context) {
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(
                             checked = isMedley,
                             onCheckedChange = {
                                 isMedley = it
-
-                                if (!it) {
-                                    secondMusic = ""
-                                }
+                                if (!it) secondMusic = ""
                             },
                             enabled = isConnected && !connectionError,
                             colors = CheckboxDefaults.colors(
@@ -844,18 +674,11 @@ fun ApostolicSyncScreen(context: Context) {
                                 uncheckedColor = MutedColor
                             )
                         )
-
-                        Text(
-                            text = "É um medley?",
-                            color = Color.White,
-                            fontSize = 14.sp
-                        )
+                        Text("É um medley?", color = Color.White, fontSize = 14.sp)
                     }
 
                     if (isMedley) {
-
                         Spacer(modifier = Modifier.height(8.dp))
-
                         AccentTextField(
                             value = secondMusic,
                             onValueChange = { secondMusic = it },
@@ -877,23 +700,15 @@ fun ApostolicSyncScreen(context: Context) {
                         label = "Autor",
                         placeholder = "Nome do autor ou cantor",
                         accent = accentColor,
-                        enabled = isConnected &&
-                                !connectionError &&
-                                !unknownAuthor
+                        enabled = isConnected && !connectionError && !unknownAuthor
                     )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(
                             checked = unknownAuthor,
                             onCheckedChange = {
                                 unknownAuthor = it
-
-                                if (it) {
-                                    author = ""
-                                }
+                                if (it) author = ""
                             },
                             enabled = isConnected && !connectionError,
                             colors = CheckboxDefaults.colors(
@@ -902,53 +717,36 @@ fun ApostolicSyncScreen(context: Context) {
                                 uncheckedColor = MutedColor
                             )
                         )
-
-                        Text(
-                            text = "Não sei informar",
-                            color = Color.White,
-                            fontSize = 14.sp
-                        )
+                        Text("Não sei informar", color = Color.White, fontSize = 14.sp)
                     }
 
                     Spacer(modifier = Modifier.height(24.dp))
 
                     Button(
                         onClick = {
-
                             if (music.isBlank()) {
                                 feedback = "Informe a música ou o trecho."
                                 return@Button
                             }
-
                             if (isMedley && secondMusic.isBlank()) {
                                 feedback = "Informe a segunda música ou trecho."
                                 return@Button
                             }
-
                             if (!unknownAuthor && author.isBlank()) {
-                                feedback =
-                                    "Informe o autor ou marque 'Não sei informar'."
+                                feedback = "Informe o autor ou marque 'Não sei informar'."
                                 return@Button
                             }
 
                             scope.launch {
-
                                 isSending = true
                                 feedback = ""
 
                                 try {
-                                    val activeResponse = getJson(
-                                        "${normalizedAddress()}/services/active"
-                                    )
-
+                                    val activeResponse = getJson("${normalizedAddress()}/services/active")
                                     val currentServiceId =
                                         if (activeResponse.optBoolean("active")) {
-                                            activeResponse
-                                                .getJSONObject("service")
-                                                .getInt("id")
-                                        } else {
-                                            null
-                                        }
+                                            activeResponse.getJSONObject("service").getInt("id")
+                                        } else null
 
                                     if (currentServiceId == null) {
                                         serviceId = null
@@ -961,46 +759,28 @@ fun ApostolicSyncScreen(context: Context) {
                                     val body = JSONObject().apply {
                                         put("service_id", currentServiceId)
                                         put("title", music.trim())
-
-                                        put(
-                                            "singer",
-                                            if (unknownAuthor) "" else author.trim()
-                                        )
-
+                                        put("singer", if (unknownAuthor) "" else author.trim())
                                         put("is_medley", isMedley)
-
                                         put(
                                             "second_title",
-                                            if (isMedley) {
-                                                secondMusic.trim()
-                                            } else {
-                                                JSONObject.NULL
-                                            }
+                                            if (isMedley) secondMusic.trim() else JSONObject.NULL
                                         )
                                     }
 
-                                    postJson(
-                                        "${normalizedAddress()}/songs",
-                                        body
-                                    )
+                                    postJson("${normalizedAddress()}/songs", body)
 
                                     author = ""
                                     music = ""
                                     secondMusic = ""
                                     isMedley = false
                                     unknownAuthor = false
-
                                     feedback = "Enviado com sucesso!"
-
                                 } catch (e: Exception) {
-
                                     feedback = when {
                                         e.message?.contains("HTTP 409") == true ->
                                             "Este culto já foi encerrado. Aguarde outro."
-
                                         e.message?.contains("HTTP 422") == true ->
                                             "Os dados enviados são inválidos. Confira os campos."
-
                                         else ->
                                             "Falha na conexão ou no envio. Verifique o servidor."
                                     }
@@ -1011,18 +791,13 @@ fun ApostolicSyncScreen(context: Context) {
                                         connectionError = true
                                         serviceId = null
                                     }
-
                                 } finally {
                                     isSending = false
                                 }
                             }
                         },
-                        enabled = isConnected &&
-                                !connectionError &&
-                                !isSending,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp),
+                        enabled = isConnected && !connectionError && !isSending,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = accentColor,
                             contentColor = Color.Black,
@@ -1038,32 +813,19 @@ fun ApostolicSyncScreen(context: Context) {
                     }
 
                     if (connectionError) {
-
                         Spacer(modifier = Modifier.height(12.dp))
-
                         OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    connectToServer()
-                                }
-                            },
+                            onClick = { scope.launch { connectToServer() } },
                             enabled = !isConnecting,
                             modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = accentColor
-                            )
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor)
                         ) {
-                            Text(
-                                if (isConnecting) "Verificando..."
-                                else "Tentar novamente"
-                            )
+                            Text(if (isConnecting) "Verificando..." else "Tentar novamente")
                         }
                     }
 
                     if (feedback.isNotBlank()) {
-
                         Spacer(modifier = Modifier.height(14.dp))
-
                         Text(
                             text = feedback,
                             color = when {
@@ -1078,7 +840,6 @@ fun ApostolicSyncScreen(context: Context) {
                 }
 
                 Spacer(modifier = Modifier.height(30.dp))
-
                 Text(
                     text = "APOSTOLICSYNC",
                     color = Color(0xFF444444),
@@ -1086,7 +847,6 @@ fun ApostolicSyncScreen(context: Context) {
                     letterSpacing = 2.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 )
-
                 Spacer(modifier = Modifier.height(10.dp))
             }
         }
@@ -1094,19 +854,13 @@ fun ApostolicSyncScreen(context: Context) {
 }
 
 @Composable
-private fun SettingsCard(
-    content: @Composable ColumnScope.() -> Unit
-) {
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF090909))
-            .border(
-                1.dp,
-                BorderColor,
-                RoundedCornerShape(14.dp)
-            )
+            .border(1.dp, BorderColor, RoundedCornerShape(14.dp))
             .padding(18.dp),
         content = content
     )
@@ -1135,12 +889,8 @@ private fun ConnectionStatus(
         horizontalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Box(
-            modifier = Modifier
-                .size(9.dp)
-                .clip(CircleShape)
-                .background(statusColor)
+            modifier = Modifier.size(9.dp).clip(CircleShape).background(statusColor)
         )
-
         Text(
             text = statusText,
             color = statusColor,
@@ -1151,10 +901,7 @@ private fun ConnectionStatus(
 }
 
 @Composable
-private fun SectionTitle(
-    title: String,
-    accent: Color
-) {
+private fun SectionTitle(title: String, accent: Color) {
     Text(
         text = title.uppercase(),
         color = accent,
@@ -1186,9 +933,7 @@ private fun AccentTextField(
         singleLine = singleLine,
         minLines = minLines,
         maxLines = maxLines,
-        keyboardOptions = KeyboardOptions(
-            keyboardType = keyboardType
-        ),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
         colors = OutlinedTextFieldDefaults.colors(
@@ -1209,42 +954,26 @@ private fun AccentTextField(
 
 private suspend fun getJson(address: String): JSONObject {
     return withContext(Dispatchers.IO) {
-
-        val connection =
-            URL(address).openConnection() as HttpURLConnection
-
+        val connection = URL(address).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "GET"
             connection.connectTimeout = 5000
             connection.readTimeout = 5000
 
             val code = connection.responseCode
+            if (code !in 200..299) throw Exception("HTTP $code")
 
-            if (code !in 200..299) {
-                throw Exception("HTTP $code")
-            }
-
-            val response = connection.inputStream
-                .bufferedReader()
-                .use { it.readText() }
-
+            val response = connection.inputStream.bufferedReader().use { it.readText() }
             JSONObject(response)
-
         } finally {
             connection.disconnect()
         }
     }
 }
 
-private suspend fun postJson(
-    address: String,
-    body: JSONObject
-) {
+private suspend fun postJson(address: String, body: JSONObject) {
     withContext(Dispatchers.IO) {
-
-        val connection =
-            URL(address).openConnection() as HttpURLConnection
-
+        val connection = URL(address).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
             connection.connectTimeout = 5000
@@ -1261,17 +990,10 @@ private suspend fun postJson(
             }
 
             val code = connection.responseCode
-
             if (code !in 200..299) {
-                val error = connection.errorStream
-                    ?.bufferedReader()
-                    ?.use { it.readText() }
-
-                throw Exception(
-                    "HTTP $code: ${error ?: "Erro desconhecido"}"
-                )
+                val error = connection.errorStream?.bufferedReader()?.use { it.readText() }
+                throw Exception("HTTP $code: ${error ?: "Erro desconhecido"}")
             }
-
         } finally {
             connection.disconnect()
         }
