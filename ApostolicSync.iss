@@ -1,5 +1,5 @@
 #define MyAppName "ApostolicSync"
-#define MyAppVersion "1.0.2"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Igreja Apostólica do Brasil"
 #define MyAppExeName "ApostolicSync.exe"
 
