@@ -2,6 +2,14 @@
 package com.iab.apostolicsync
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
 import android.os.Bundle
 import android.view.View
 import androidx.activity.ComponentActivity
@@ -16,12 +24,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.animation.core.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +58,18 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
+
+private const val UPDATE_API_BASE = "https://apostolicsync-api.onrender.com/api/updates/android?current_version="
+private const val DOWNLOADS_URL = "https://apostolicsync-api.onrender.com/downloads"
+
+private data class UpdateInfo(
+    val currentVersion: String,
+    val version: String,
+    val description: String,
+    val downloadUrl: String,
+    val sha256: String,
+    val mandatory: Boolean
+)
 
 private val DefaultAccent = Color(0xFF80C878)
 private val BackgroundBlack = Color(0xFF000000)
@@ -111,7 +136,10 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            ApostolicSyncScreen(applicationContext)
+            Box(modifier = Modifier.fillMaxSize()) {
+                ApostolicSyncScreen(applicationContext)
+                ApostolicSyncSplash()
+            }
         }
     }
 
@@ -121,6 +149,39 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable
+private fun ApostolicSyncSplash() {
+    var alpha by remember { mutableStateOf(1f) }
+
+    LaunchedEffect(Unit) {
+        delay(1_500L)
+
+        val durationNanos = 500_000_000L
+        val start = withFrameNanos { it }
+
+        while (alpha > 0f) {
+            val elapsed = withFrameNanos { it } - start
+            alpha = (1f - elapsed.toFloat() / durationNanos).coerceIn(0f, 1f)
+        }
+    }
+
+    if (alpha > 0f) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { this.alpha = alpha }
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.apostolicsync_icon),
+                contentDescription = "ApostolicSync",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(148.dp)
+            )
+        }
+    }
+}
 @Composable
 fun ApostolicSyncScreen(context: Context) {
     val preferences = remember {
@@ -139,6 +200,13 @@ fun ApostolicSyncScreen(context: Context) {
     }
 
     var showSettings by remember { mutableStateOf(false) }
+    var autoUpdateCheck by remember {
+        mutableStateOf(preferences.getBoolean("auto_update_check", true))
+    }
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateStatus by remember { mutableStateOf("") }
+    var updateDialogData by remember { mutableStateOf<UpdateInfo?>(null) }
     var isConnected by remember { mutableStateOf(false) }
     var isConnecting by remember { mutableStateOf(false) }
     var isSending by remember { mutableStateOf(false) }
@@ -171,6 +239,66 @@ fun ApostolicSyncScreen(context: Context) {
             address = "http://$address"
         }
         return address
+    }
+
+    suspend fun checkForUpdates(manual: Boolean) {
+        if (isCheckingUpdates) return
+        isCheckingUpdates = true
+        if (manual) updateStatus = "Verificando atualizações..."
+
+        try {
+            val installedVersion = getInstalledAppVersion(context)
+            val updateUrl = UPDATE_API_BASE + Uri.encode(installedVersion)
+            val response = getUpdateJson(updateUrl)
+            if (response.optBoolean("update_available")) {
+                val release = response.optJSONObject("release")
+                val downloadPath = release?.optString("download_url", "").orEmpty()
+                val expectedHash = release?.optString("sha256", "").orEmpty()
+
+                if (downloadPath.isBlank() ||
+                    !expectedHash.matches(Regex("^[a-fA-F0-9]{64}$"))
+                ) {
+                    throw Exception("Endereço ou SHA-256 inválido na API.")
+                }
+
+                val absoluteDownloadUrl = URL(
+                    URL("https://apostolicsync-api.onrender.com/"),
+                    downloadPath
+                ).toString()
+
+                val downloadUri = Uri.parse(absoluteDownloadUrl)
+
+                if (downloadUri.scheme != "https" ||
+                    downloadUri.host != "apostolicsync-api.onrender.com"
+                ) {
+                    throw Exception("Endereço de download não autorizado.")
+                }
+
+                updateDialogData = UpdateInfo(
+                    currentVersion = installedVersion,
+                    version = release?.optString(
+                        "version",
+                        response.optString("latest_version", "Desconhecida")
+                    ) ?: "Desconhecida",
+                    description = release?.optString(
+                        "description",
+                        "Não foram informadas novidades."
+                    ) ?: "Não foram informadas novidades.",
+                    downloadUrl = absoluteDownloadUrl,
+                    sha256 = expectedHash,
+                    mandatory = release?.optBoolean("mandatory", false) ?: false
+                )
+                updateStatus = ""
+            } else if (manual) {
+                updateStatus = "O ApostolicSync já está atualizado."
+            }
+        } catch (_: Exception) {
+            if (manual) {
+                updateStatus = "Não foi possível consultar atualizações. Tente novamente."
+            }
+        } finally {
+            isCheckingUpdates = false
+        }
     }
 
     fun applyAccentColor(value: String): Boolean {
@@ -232,6 +360,12 @@ fun ApostolicSyncScreen(context: Context) {
             false
         } finally {
             isConnecting = false
+        }
+    }
+
+    LaunchedEffect(autoUpdateCheck) {
+        if (autoUpdateCheck) {
+            checkForUpdates(manual = false)
         }
     }
 
@@ -350,12 +484,105 @@ fun ApostolicSyncScreen(context: Context) {
 
     MaterialTheme(colorScheme = darkColors(accentColor)) {
         Surface(modifier = Modifier.fillMaxSize(), color = BackgroundBlack) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 22.dp)
-            ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                SoftGlassBackground(accentColor)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 24.dp, vertical = 22.dp)
+                ) {
+                updateDialogData?.let { update ->
+                    AlertDialog(
+                        onDismissRequest = {
+                            if (!update.mandatory && !isDownloadingUpdate) {
+                                updateDialogData = null
+                            }
+                        },
+                        title = { Text("Atualização disponível") },
+                        text = {
+                            Column {
+                                Text(
+                                    "Versão instalada: ${update.currentVersion}\n" +
+                                    "Nova versão: ${update.version}\n\n" +
+                                    "Novidades:\n${update.description}"
+                                )
+
+                                Text(
+                                    if (update.mandatory) {
+                                        "Esta atualização é obrigatória."
+                                    } else {
+                                        "Esta atualização é opcional."
+                                    },
+                                    color = MutedColor
+                                )
+
+                                if (isDownloadingUpdate) {
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    CircularProgressIndicator(color = accentColor)
+                                    Text(
+                                        "Baixando e verificando APK...",
+                                        color = MutedColor
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                enabled = !isDownloadingUpdate,
+                                onClick = {
+                                    scope.launch {
+                                        val selectedUpdate = updateDialogData
+                                            ?: return@launch
+
+                                        isDownloadingUpdate = true
+
+                                        try {
+                                            if (!ensureUpdateInstallPermission(context)) {
+                                                updateStatus =
+                                                    "Autorize a instalação nas configurações e tente novamente."
+                                                return@launch
+                                            }
+
+                                            val apkFile = downloadAndVerifyUpdate(
+                                                context,
+                                                selectedUpdate
+                                            )
+
+                                            openUpdateInstaller(context, apkFile)
+                                            updateDialogData = null
+                                            updateStatus =
+                                                "APK verificado. Confirme a instalação na tela do Android."
+                                        } catch (error: Exception) {
+                                            updateStatus =
+                                                "Falha na atualização: ${error.message ?: "erro desconhecido"}"
+                                        } finally {
+                                            isDownloadingUpdate = false
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    if (isDownloadingUpdate) "Aguarde..."
+                                    else "Baixar e instalar",
+                                    color = accentColor
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                enabled = !update.mandatory && !isDownloadingUpdate,
+                                onClick = { updateDialogData = null }
+                            ) {
+                                Text("Depois", color = MutedColor)
+                            }
+                        },
+                        containerColor = Color(0xFF151515),
+                        titleContentColor = Color.White,
+                        textContentColor = MutedColor
+                    )
+                }
+
                 // CABEÇALHO COM LOGO
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -368,7 +595,7 @@ fun ApostolicSyncScreen(context: Context) {
                         modifier = Modifier.weight(1f)
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.apostolicsync_icon2),
+                            painter = painterResource(id = R.drawable.apostolicsync_icon),
                             contentDescription = "Logo ApostolicSync",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
@@ -482,6 +709,69 @@ fun ApostolicSyncScreen(context: Context) {
 
                         Spacer(modifier = Modifier.height(12.dp))
                         ConnectionStatus(isConnected, connectionError, accentColor)
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    SettingsCard {
+                        SectionTitle("Atualizações", accentColor)
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Text(
+                            "Verifique novas versões do ApostolicSync pela internet.",
+                            color = MutedColor,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Buscar atualizações automaticamente",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = autoUpdateCheck,
+                                onCheckedChange = {
+                                    autoUpdateCheck = it
+                                    preferences.edit()
+                                        .putBoolean("auto_update_check", it)
+                                        .apply()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.Black,
+                                    checkedTrackColor = accentColor
+                                )
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch { checkForUpdates(manual = true) }
+                            },
+                            enabled = !isCheckingUpdates,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (isCheckingUpdates) "Verificando..." else "Buscar atualizações",
+                                color = accentColor
+                            )
+                        }
+
+                        if (updateStatus.isNotBlank()) {
+                            Text(
+                                updateStatus,
+                                color = MutedColor,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(18.dp))
@@ -866,7 +1156,97 @@ fun ApostolicSyncScreen(context: Context) {
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 )
                 Spacer(modifier = Modifier.height(10.dp))
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun SoftGlassBackground(accent: Color) {
+    val infiniteTransition = rememberInfiniteTransition(label = "softGlass")
+    val upperGlowAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.18f,
+        targetValue = 0.62f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2_500),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "upperGlowAlpha"
+    )
+    val lowerGlowAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.58f,
+        targetValue = 0.16f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2_500),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "lowerGlowAlpha"
+    )
+
+    val outerGlowBrush = remember(accent) {
+        Brush.radialGradient(
+            colorStops = arrayOf(
+                0.00f to accent.copy(alpha = 0.46f),
+                0.38f to accent.copy(alpha = 0.25f),
+                0.72f to accent.copy(alpha = 0.07f),
+                1.00f to Color.Transparent
+            )
+        )
+    }
+    val innerGlowBrush = remember(accent) {
+        Brush.radialGradient(
+            colorStops = arrayOf(
+                0.00f to accent.copy(alpha = 0.24f),
+                0.42f to accent.copy(alpha = 0.12f),
+                0.78f to Color.Transparent,
+                1.00f to Color.Transparent
+            )
+        )
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset(x = (-110).dp, y = (-110).dp)
+                .size(340.dp)
+                .graphicsLayer { alpha = upperGlowAlpha }
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(outerGlowBrush)
+                    .blur(56.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(240.dp)
+                    .background(innerGlowBrush)
+                    .blur(34.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = 110.dp, y = 110.dp)
+                .size(340.dp)
+                .graphicsLayer { alpha = lowerGlowAlpha }
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(outerGlowBrush)
+                    .blur(56.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(240.dp)
+                    .background(innerGlowBrush)
+                    .blur(34.dp)
+            )
         }
     }
 }
@@ -989,6 +1369,163 @@ private suspend fun getJson(address: String): JSONObject {
     }
 }
 
+private fun getInstalledAppVersion(context: Context): String {
+    return context.packageManager
+        .getPackageInfo(context.packageName, 0)
+        .versionName
+        ?: throw IllegalStateException("Não foi possível identificar a versão instalada.")
+}
+private suspend fun downloadAndVerifyUpdate(
+    context: Context,
+    update: UpdateInfo
+): File {
+    return withContext(Dispatchers.IO) {
+        val maxBytes = 150L * 1024L * 1024L
+        val destination = File(
+            context.cacheDir,
+            "updates/apostolicsync-update.apk"
+        )
+
+        destination.parentFile?.mkdirs()
+        if (destination.exists()) destination.delete()
+
+        try {
+            val client = OkHttpClient.Builder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(120, TimeUnit.SECONDS)
+                .callTimeout(180, TimeUnit.SECONDS)
+                .build()
+
+            val request = Request.Builder()
+                .url(update.downloadUrl)
+                .get()
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw Exception("Download HTTP ${response.code}")
+                }
+
+                val body = response.body
+                    ?: throw Exception("Resposta de download vazia.")
+
+                if (body.contentLength() > maxBytes) {
+                    throw Exception("APK excede o limite de 150 MB.")
+                }
+
+                val digest = MessageDigest.getInstance("SHA-256")
+                var totalBytes = 0L
+
+                body.byteStream().use { input ->
+                    FileOutputStream(destination).use { output ->
+                        val buffer = ByteArray(8192)
+
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count == -1) break
+
+                            totalBytes += count
+
+                            if (totalBytes > maxBytes) {
+                                throw Exception("APK excede o limite de 150 MB.")
+                            }
+
+                            digest.update(buffer, 0, count)
+                            output.write(buffer, 0, count)
+                        }
+
+                        output.flush()
+                    }
+                }
+
+                if (totalBytes == 0L) {
+                    throw Exception("O APK recebido está vazio.")
+                }
+
+                val actualHash = digest.digest().joinToString("") {
+                    "%02x".format(it)
+                }
+
+                if (!actualHash.equals(update.sha256, ignoreCase = true)) {
+                    throw Exception("SHA-256 inválido. APK rejeitado.")
+                }
+            }
+
+            val packageInfo = context.packageManager.getPackageArchiveInfo(
+                destination.absolutePath,
+                0
+            )
+
+            if (packageInfo?.packageName != "com.iab.apostolicsync") {
+                throw Exception("O arquivo não pertence ao ApostolicSync.")
+            }
+
+            destination
+        } catch (error: Exception) {
+            destination.delete()
+            throw error
+        }
+    }
+}
+
+private fun ensureUpdateInstallPermission(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        return true
+    }
+
+    if (context.packageManager.canRequestPackageInstalls()) {
+        return true
+    }
+
+    val intent = Intent(
+        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+        Uri.parse("package:${context.packageName}")
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    context.startActivity(intent)
+    return false
+}
+
+private fun openUpdateInstaller(context: Context, apkFile: File) {
+    val apkUri = FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        apkFile
+    )
+
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(
+            apkUri,
+            "application/vnd.android.package-archive"
+        )
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    context.startActivity(intent)
+}
+private suspend fun getUpdateJson(address: String): JSONObject {
+    return withContext(Dispatchers.IO) {
+        val connection = URL(address).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 20000
+            connection.readTimeout = 20000
+
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val error = connection.errorStream?.bufferedReader()?.use { it.readText() }
+                throw Exception("HTTP $code: ${error ?: "Erro desconhecido"}")
+            }
+
+            val response = connection.inputStream.bufferedReader().use { it.readText() }
+            JSONObject(response)
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
+
 private suspend fun postJson(address: String, body: JSONObject) {
     withContext(Dispatchers.IO) {
         val connection = URL(address).openConnection() as HttpURLConnection
@@ -1017,3 +1554,9 @@ private suspend fun postJson(address: String, body: JSONObject) {
         }
     }
 }
+
+
+
+
+
+

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from .components import SidebarButton
 from .theme import app_font, DEFAULT_ACCENT
+from ..services.app_info import APP_VERSION
 
 
 ICONS = {
@@ -33,6 +34,13 @@ ICONS = {
             <path d="M19 15v5m-2.5-2.5H21.5"
                 fill="none" stroke="{color}" stroke-width="1.7"
                 stroke-linecap="round"/>
+        </svg>
+    """,
+    "logs": """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"
+                fill="none" stroke="{color}" stroke-width="1.7"
+                stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
     """,
     "settings": """
@@ -102,7 +110,7 @@ class Sidebar(QFrame):
 
         self.setStyleSheet("""
             QFrame#Sidebar {
-                background-color: #000000;
+                background-color: transparent;
                 border-right: 1px solid #222222;
             }
         """)
@@ -126,7 +134,7 @@ class Sidebar(QFrame):
         )
 
         logo_path = resource_path(
-            "branding/apostolicsync_icon.jpg"
+            "branding/rounded-apostolicsync-icon.png"
         )
 
         logo_pixmap = QPixmap(str(logo_path))
@@ -174,6 +182,7 @@ class Sidebar(QFrame):
         pages = [
             ("dashboard", "Início"),
             ("history", "Histórico"),
+            ("logs", "Logs"),
             ("settings", "Configurações"),
         ]
 
@@ -201,7 +210,7 @@ class Sidebar(QFrame):
         )
         layout.addWidget(separator)
 
-        station_title = QLabel("ESTAÇÃO LOCAL")
+        station_title = QLabel("ESTAÇÃO LOCAL  •  DESKTOP")
         station_title.setFont(app_font(8, weight=700))
         station_title.setStyleSheet("""
             color: #666666;
@@ -212,7 +221,7 @@ class Sidebar(QFrame):
         computer_name = socket.gethostname()
 
         self.computer_label = QLabel(computer_name)
-        self.computer_label.setFont(app_font(10, weight=600))
+        self.computer_label.setFont(app_font(11, weight=600))
         self.computer_label.setStyleSheet("""
             color: #FFFFFF;
             background: transparent;
@@ -220,20 +229,19 @@ class Sidebar(QFrame):
         self.computer_label.setWordWrap(True)
         self.computer_label.setToolTip(computer_name)
 
-        footer = QLabel("APOSTOLICSYNC  •  DESKTOP")
-        footer.setAlignment(Qt.AlignmentFlag.AlignLeft)
-        footer.setFont(app_font(7, weight=600))
-        footer.setStyleSheet("""
-            color: #555555;
-            background: transparent;
-            letter-spacing: 1px;
-        """)
-
         layout.addSpacing(13)
         layout.addWidget(station_title)
         layout.addWidget(self.computer_label)
-        layout.addSpacing(14)
-        layout.addWidget(footer)
+        layout.addSpacing(8)
+
+        self.version_label = QLabel(f"v{APP_VERSION}")
+        self.version_label.setAlignment(Qt.AlignmentFlag.AlignLeft)
+        self.version_label.setFont(app_font(8, weight=600))
+        self.version_label.setStyleSheet("""
+            color: #777777;
+            background: transparent;
+        """)
+        layout.addWidget(self.version_label)
 
         self.set_accent(self.accent)
         self.select_page("dashboard")
@@ -271,3 +279,4 @@ class Sidebar(QFrame):
 
         self.set_accent(self.accent)
         self.page_changed.emit(page_id)
+

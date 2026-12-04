@@ -39,6 +39,20 @@ class AppSettings:
         self.settings.setValue("connection/port", port)
         self.settings.sync()
 
+    def get_auto_update_check(self):
+        return self.settings.value(
+            "updates/automatic_check",
+            True,
+            type=bool
+        )
+
+    def set_auto_update_check(self, enabled):
+        self.settings.setValue(
+            "updates/automatic_check",
+            bool(enabled)
+        )
+        self.settings.sync()
+
     def get_export_directory(self):
         return str(
             self.settings.value("export/directory", "")

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QLineEdit, QScrollArea
 )
 
-from .components import Card, PageTitle, SectionTitle
+from .components import Card, PageTitle, SectionTitle, clean_singer
 from .theme import app_font, DEFAULT_ACCENT, BORDER
 
 
@@ -31,6 +31,7 @@ class InfoCard(Card):
         """)
 
         self.description_label = QLabel(description)
+        self.description_label.setWordWrap(True)
         self.description_label.setStyleSheet("""
             color: #777777;
             background: transparent;
@@ -42,8 +43,11 @@ class InfoCard(Card):
         self.layout.addWidget(self.description_label)
         self.layout.addStretch()
 
-    def set_value(self, value):
+    def set_value(self, value, color="#FFFFFF"):
         self.value_label.setText(value)
+        self.value_label.setStyleSheet(
+            f"color:{color}; background:transparent;"
+        )
 
     def set_description(self, description):
         self.description_label.setText(description)
@@ -62,10 +66,11 @@ class DashboardPage(QWidget):
         self.connected = False
         self.service_id = None
         self.service_name = "Culto"
+        self.name_input_dirty = False
         self.song_total = 0
         self.received_song_ids = set()
 
-        self.setStyleSheet("background-color: #000000;")
+        self.setStyleSheet("background-color: transparent;")
 
         # Área rolável para impedir que os controles sejam cortados.
         outer_layout = QVBoxLayout(self)
@@ -83,7 +88,7 @@ class DashboardPage(QWidget):
         )
         scroll.setStyleSheet("""
             QScrollArea {
-                background: #000000;
+                background: transparent;
                 border: none;
             }
             QScrollBar:vertical {
@@ -106,7 +111,7 @@ class DashboardPage(QWidget):
         """)
 
         content = QWidget()
-        content.setStyleSheet("background-color: #000000;")
+        content.setStyleSheet("background-color: transparent;")
 
         root = QVBoxLayout(content)
         root.setContentsMargins(0, 0, 8, 0)
@@ -195,6 +200,7 @@ class DashboardPage(QWidget):
             "Ex.: Culto de domingo"
         )
         self.name_input.setText("Culto")
+        self.name_input.textEdited.connect(self.mark_service_name_dirty)
         self.name_input.setMaxLength(100)
         self.name_input.setMinimumHeight(40)
         self.name_input.setSizePolicy(
@@ -329,9 +335,15 @@ class DashboardPage(QWidget):
         if name:
             self.service_name_changed.emit(name)
 
-    def set_service_name(self, name):
+    def mark_service_name_dirty(self, _text):
+        self.name_input_dirty = True
+
+    def set_service_name(self, name, force=False):
         self.service_name = name or "Culto"
-        self.name_input.setText(self.service_name)
+
+        if force or not self.name_input_dirty:
+            self.name_input.setText(self.service_name)
+            self.name_input_dirty = False
 
     def set_accent(self, color):
         self.accent = color
@@ -442,7 +454,7 @@ class DashboardPage(QWidget):
         self.connected = connected
 
         if connected:
-            self.connection_card.set_value("Conectado")
+            self.connection_card.set_value("Conectado", "#80C878")
             self.connection_card.set_description(
                 "Comunicação com o servidor estabelecida"
             )
@@ -450,7 +462,7 @@ class DashboardPage(QWidget):
                 "Servidor conectado. Você pode controlar o culto."
             )
         else:
-            self.connection_card.set_value("Desconectado")
+            self.connection_card.set_value("Desconectado", "#E87979")
             self.connection_card.set_description(
                 message or "Aguardando conexão com o servidor"
             )
@@ -501,7 +513,7 @@ class DashboardPage(QWidget):
             self.service_message.setText(
                 "Não há culto ativo. Você pode iniciar um novo culto."
             )
-            self.set_service_name("Culto")
+            self.set_service_name("Culto", force=True)
 
         self.update_service_badge()
         self.update_controls()
@@ -536,9 +548,7 @@ class DashboardPage(QWidget):
             song.get("title") or "Sem título"
         ).strip()
 
-        singer = str(
-            song.get("singer") or "Autor não informado"
-        ).strip()
+        singer = clean_singer(song.get("singer"))
 
         second_title = str(
             song.get("second_title") or ""
@@ -563,6 +573,9 @@ class DashboardPage(QWidget):
 
         title_label = QLabel(title)
         title_label.setWordWrap(True)
+        title_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         title_label.setStyleSheet("""
             color: #FFFFFF;
             background: transparent;
@@ -572,10 +585,11 @@ class DashboardPage(QWidget):
         """)
         item_layout.addWidget(title_label)
 
-        singer_label = QLabel(
-            f"Autor/Intérprete: {singer}"
-        )
+        singer_label = QLabel(singer)
         singer_label.setWordWrap(True)
+        singer_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         singer_label.setStyleSheet("""
             color: #999999;
             background: transparent;
@@ -603,6 +617,9 @@ class DashboardPage(QWidget):
 
         if sent_at:
             time_label = QLabel(f"Recebida: {sent_at}")
+            time_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
             time_label.setStyleSheet("""
                 color: #666666;
                 background: transparent;
@@ -625,3 +642,4 @@ class DashboardPage(QWidget):
         self.received_song_ids.clear()
         self.set_song_count(0)
         self.empty_songs.show()
+

@@ -1,10 +1,20 @@
 
+import math
 import re
 import json
+import logging
 from pathlib import Path
+from windows.app_paths import get_export_index_path, get_logs_directory
 
-from PySide6.QtCore import QUrl, Qt
-from PySide6.QtGui import QDesktopServices, QColor
+from PySide6.QtCore import QElapsedTimer, QPointF, QTimer, QUrl, Qt
+from PySide6.QtGui import (
+    QBrush,
+    QDesktopServices,
+    QColor,
+    QIcon,
+    QPainter,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -24,6 +34,8 @@ from .theme import app_font, build_stylesheet
 from .history import HistoryPage
 from .settings import SettingsPage
 from .dialogs import AppDialog
+from .logs import LogsPage, QtLogHandler
+from .components import clean_singer
 
 from ..services.settings import AppSettings
 from ..services.app_info import (
@@ -38,10 +50,65 @@ from ..services.websocket_client import WebSocketClient
 from . import history as history_module
 
 
+class SoftGlassBackground(QWidget):
+    def __init__(self, accent, parent=None):
+        super().__init__(parent)
+        self._accent = QColor(accent)
+        self._clock = QElapsedTimer()
+        self._clock.start()
+
+        self._animation_timer = QTimer(self)
+        self._animation_timer.setInterval(33)
+        self._animation_timer.timeout.connect(self.update)
+        self._animation_timer.start()
+
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+
+    def set_accent(self, accent):
+        color = QColor(accent)
+        if color.isValid():
+            self._accent = color
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#000000"))
+
+        if not self._accent.isValid():
+            return
+
+        phase = (self._clock.elapsed() % 5_000) / 5_000 * 2 * math.pi
+        pulse = math.sin(phase)
+        radius = max(1, min(self.width(), self.height()) * 0.78)
+
+        glow_points = (
+            (self.width() * 0.06, self.height() * 0.06, 0.58 + 0.20 * pulse),
+            (self.width() * 0.94, self.height() * 0.94, 0.58 - 0.20 * pulse),
+        )
+
+        for x, y, intensity in glow_points:
+            gradient = QRadialGradient(QPointF(x, y), radius)
+            for position, strength in (
+                (0.00, 0.30),
+                (0.38, 0.16),
+                (0.72, 0.045),
+                (1.00, 0.00),
+            ):
+                color = QColor(self._accent)
+                color.setAlphaF(strength * intensity)
+                gradient.setColorAt(position, color)
+
+            painter.fillRect(self.rect(), QBrush(gradient))
+
+
 class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
+
+        icon_path = Path(__file__).resolve().parents[3] / "branding" / "apostolicsync.ico"
+        if icon_path.is_file():
+            self.setWindowIcon(QIcon(str(icon_path)))
 
         self.pending_export_service_id = None
         self.pending_history_txt_paths = []
@@ -54,11 +121,7 @@ class MainWindow(QMainWindow):
         self.store = AppSettings()
         self.accent = self.store.get_accent()
 
-        self.export_index_path = (
-            Path(__file__).resolve().parents[2]
-            / "data"
-            / "exported_files.json"
-        )
+        self.export_index_path = get_export_index_path()
 
         self.export_index_path.parent.mkdir(
             parents=True,
@@ -68,14 +131,28 @@ class MainWindow(QMainWindow):
         self.exported_files = self.load_export_index()
 
         self.setWindowTitle("ApostolicSync")
-        self.resize(1200, 760)
         self.setMinimumSize(900, 600)
+        self.setWindowState(Qt.WindowState.WindowMaximized)
 
-        central = QWidget()
-        central.setStyleSheet("background-color: #000000;")
-        self.setCentralWidget(central)
+        self.soft_glass = SoftGlassBackground(self.accent)
+        self.setCentralWidget(self.soft_glass)
+        self.statusBar().setObjectName("appStatusBar")
+        self.statusBar().setSizeGripEnabled(False)
+        self.statusBar().setStyleSheet("""
+            QStatusBar#appStatusBar {
+                background: transparent;
+                border: none;
+                padding: 0;
+                min-height: 0;
+                max-height: 0;
+            }
+            QStatusBar::item {
+                border: none;
+            }
+        """)
+        self.statusBar().hide()
 
-        root = QHBoxLayout(central)
+        root = QHBoxLayout(self.soft_glass)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
@@ -83,7 +160,7 @@ class MainWindow(QMainWindow):
         root.addWidget(self.sidebar)
 
         content = QWidget()
-        content.setStyleSheet("background-color: #000000;")
+        content.setStyleSheet("background-color: transparent;")
 
         content_layout = QVBoxLayout(content)
         content_layout.setContentsMargins(32, 26, 32, 26)
@@ -116,18 +193,27 @@ class MainWindow(QMainWindow):
         self.update_button = QPushButton("Verificar atualizações")
         self.update_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.update_button.setFont(app_font(9, weight=600))
-        self.update_button.setStyleSheet("""
-            QPushButton {
+        self.update_button.setStyleSheet(f"""
+            QPushButton {{
                 color: #FFFFFF;
                 background: #191919;
-                border: 1px solid #383838;
+                border: 1px solid #555555;
                 border-radius: 6px;
                 padding: 7px 12px;
-            }
-            QPushButton:hover {
+            }}
+            QPushButton:hover {{
                 background: #292929;
-                border-color: #80C878;
-            }
+                border: 1px solid {self.accent};
+            }}
+            QPushButton:pressed {{
+                background: #090909;
+                border: 1px solid {self.accent};
+            }}
+            QPushButton:disabled {{
+                color: #777777;
+                background: #222222;
+                border: 1px solid #333333;
+            }}
         """)
 
         header.addWidget(self.update_button)
@@ -135,18 +221,27 @@ class MainWindow(QMainWindow):
         self.about_button = QPushButton("Sobre")
         self.about_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.about_button.setFont(app_font(9, weight=600))
-        self.about_button.setStyleSheet("""
-            QPushButton {
+        self.about_button.setStyleSheet(f"""
+            QPushButton {{
                 color: #FFFFFF;
                 background: #191919;
-                border: 1px solid #383838;
+                border: 1px solid #555555;
                 border-radius: 6px;
                 padding: 7px 12px;
-            }
-            QPushButton:hover {
+            }}
+            QPushButton:hover {{
                 background: #292929;
-                border-color: #80C878;
-            }
+                border: 1px solid {self.accent};
+            }}
+            QPushButton:pressed {{
+                background: #090909;
+                border: 1px solid {self.accent};
+            }}
+            QPushButton:disabled {{
+                color: #777777;
+                background: #222222;
+                border: 1px solid #333333;
+            }}
         """)
 
         self.about_button.clicked.connect(self.show_about)
@@ -165,20 +260,32 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         self.pages.setStyleSheet("""
             QStackedWidget {
-                background-color: #000000;
+                background-color: transparent;
                 border: none;
             }
         """)
 
         self.dashboard = DashboardPage()
         self.history_page = HistoryPage()
+        self.logs_page = LogsPage()
         self.settings_page = SettingsPage()
 
         self.page_widgets = {
             "dashboard": self.dashboard,
             "history": self.history_page,
+            "logs": self.logs_page,
             "settings": self.settings_page,
         }
+
+        self.root_logger = logging.getLogger()
+        self.log_handler = QtLogHandler(self.logs_page.log_received)
+        self.log_handler.setFormatter(logging.Formatter(
+            "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
+            datefmt="%d/%m/%Y %H:%M:%S",
+        ))
+        self.root_logger.addHandler(self.log_handler)
+        self.app_logger = logging.getLogger("apostolicsync")
+        self.app_logger.setLevel(logging.INFO)
 
         for page in self.page_widgets.values():
             self.pages.addWidget(page)
@@ -257,6 +364,10 @@ class MainWindow(QMainWindow):
             self.open_export_location
         )
 
+        self.history_page.open_export_file_requested.connect(
+            self.open_export_file
+        )
+
         self.history_page.delete_export_requested.connect(
             self.delete_export_file
         )
@@ -271,10 +382,12 @@ class MainWindow(QMainWindow):
     # ==================================================
 
     def on_connection_changed(self, connected, message):
+        self.app_logger.info("Conexão HTTP %s: %s", "estabelecida" if connected else "interrompida", message)
         self.api_connected = connected
         self.update_connection_indicator(message)
 
     def on_websocket_connection_changed(self, connected, message):
+        self.app_logger.info("WebSocket %s: %s", "conectado" if connected else "desconectado", message)
         self.websocket_connected = connected
         self.update_connection_indicator(message)
 
@@ -295,8 +408,8 @@ class MainWindow(QMainWindow):
                 "●  Servidor conectado"
             )
 
-            self.connection_status.setStyleSheet("""
-                color: #80C878;
+            self.connection_status.setStyleSheet(f"""
+                color: {self.accent};
                 background: transparent;
             """)
 
@@ -328,6 +441,10 @@ class MainWindow(QMainWindow):
         self.display_connected = connected
 
     def on_server_error(self, action, error):
+        self.app_logger.error("Falha na operação '%s': %s", action, error)
+
+        if action == "history_songs":
+            self.history_page.show_songs_error(str(error))
 
         messages = {
             "check": "Não foi possível conectar ao servidor.",
@@ -404,6 +521,7 @@ class MainWindow(QMainWindow):
             return
 
         self.dashboard.start_button.setEnabled(False)
+        self.app_logger.info("Solicitado início de culto.")
         self.server.open_service()
 
     def rename_active_service(self, name):
@@ -427,6 +545,7 @@ class MainWindow(QMainWindow):
             return
 
         self.dashboard.save_name_button.setEnabled(False)
+        self.app_logger.info("Solicitada alteração do nome do culto #%s.", service_id)
 
         self.server.update_service_name(
             service_id,
@@ -524,8 +643,7 @@ class MainWindow(QMainWindow):
             key=lambda song: song.get("id", 0)
         )
 
-        windows_dir = Path(__file__).resolve().parents[2]
-        logs_dir = windows_dir / "logs"
+        logs_dir = get_logs_directory()
 
         saved_directory = self.store.get_export_directory()
 
@@ -636,11 +754,11 @@ class MainWindow(QMainWindow):
         try:
             lines = [
                 "APOSTOLICSYNC",
-                "REGISTRO DO CULTO",
-                "=" * 45,
+                "Registro do culto",
                 "",
                 f"Culto: {service_name}",
                 f"Identificação: #{service_id}",
+                f"Músicas registradas: {len(songs)}",
                 "",
             ]
 
@@ -654,9 +772,7 @@ class MainWindow(QMainWindow):
                         song.get("title") or "Sem título"
                     ).strip()
 
-                    singer = str(
-                        song.get("singer") or "Não informado"
-                    ).strip()
+                    singer = clean_singer(song.get("singer"))
 
                     second_title = str(
                         song.get("second_title") or ""
@@ -666,30 +782,20 @@ class MainWindow(QMainWindow):
                         song.get("is_medley", False)
                     )
 
-                    lines.append(f"{index:02d}. {title}")
+                    lines.append(f"{index:02d}  {title}")
+                    lines.append(f"      {singer}")
 
                     if is_medley and second_title:
-                        lines.append(
-                            f"    Segunda música: {second_title}"
-                        )
-                        lines.append("    Tipo: Medley")
-
-                    lines.append(
-                        f"    Autor/Intérprete: {singer}"
-                    )
+                        lines.append(f"      Medley: {second_title}")
 
                     sent_at = song.get("sent_at")
-
                     if sent_at:
-                        lines.append(
-                            f"    Horário: {sent_at}"
-                        )
+                        lines.append(f"      Recebida: {sent_at}")
 
                     lines.append("")
 
             lines.extend([
-                "=" * 45,
-                "Exportado pelo ApostolicSync.",
+                "Gerado pelo ApostolicSync.",
             ])
 
             with open(
@@ -709,6 +815,7 @@ class MainWindow(QMainWindow):
 
             self.exported_files[str(service_id)] = resolved_filename
             self.save_export_index()
+            self.app_logger.info("Arquivo TXT do culto #%s salvo em %s.", service_id, resolved_filename)
 
         except Exception as error:
             AppDialog.show(
@@ -772,6 +879,7 @@ class MainWindow(QMainWindow):
         if received_service_id != self.dashboard.service_id:
             return
 
+        self.app_logger.info("Música recebida no culto #%s.", received_service_id)
         self.dashboard.add_song(song)
 
     # ==================================================
@@ -788,6 +896,7 @@ class MainWindow(QMainWindow):
         self.settings_page.set_service_active(active)
 
     def on_operation_succeeded(self, action, data):
+        self.app_logger.info("Operação concluída: %s", action)
 
         if action == "open":
             AppDialog.show(
@@ -806,7 +915,7 @@ class MainWindow(QMainWindow):
                 self.dashboard.name_input.text()
             )
 
-            self.dashboard.set_service_name(name)
+            self.dashboard.set_service_name(name, force=True)
 
             AppDialog.show(
                 self,
@@ -893,6 +1002,9 @@ class MainWindow(QMainWindow):
                 danger=bool(txt_errors)
             )
 
+        elif action == "history_songs":
+            self.history_page.set_songs(data)
+
         elif action == "history_services":
             services = data or []
             visible_services = []
@@ -931,6 +1043,7 @@ class MainWindow(QMainWindow):
             return
 
         self.accent = color.name().upper()
+        self.soft_glass.set_accent(self.accent)
 
         application = QApplication.instance()
 
@@ -944,6 +1057,7 @@ class MainWindow(QMainWindow):
         self.sidebar.set_accent(self.accent)
         self.dashboard.set_accent(self.accent)
         self.history_page.set_accent(self.accent)
+        self.logs_page.apply_accent(self.accent)
 
         old_colors = {
             "#80C878": self.accent,
@@ -994,10 +1108,13 @@ class MainWindow(QMainWindow):
         names = {
             "dashboard": "INÍCIO",
             "history": "HISTÓRICO",
+            "logs": "LOGS",
             "settings": "CONFIGURAÇÕES",
         }
 
         self.breadcrumb.setText(names[page_id])
+
+        self.app_logger.info("Tela aberta: %s", names[page_id])
 
         if page_id == "history":
             self.load_history()
@@ -1102,6 +1219,36 @@ class MainWindow(QMainWindow):
 
         self.load_history()
 
+    def open_export_file(self, filename):
+        path = Path(filename)
+
+        if not path.is_file():
+            AppDialog.show(
+                self,
+                "Arquivo não encontrado",
+                "O arquivo TXT não existe mais no local registrado.",
+                self.accent,
+                danger=True,
+            )
+            self.app_logger.warning("Arquivo TXT não encontrado: %s", path)
+            return
+
+        opened = QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(path.resolve()))
+        )
+        if not opened:
+            AppDialog.show(
+                self,
+                "Não foi possível abrir o TXT",
+                "O Windows não encontrou um aplicativo associado a arquivos .txt.",
+                self.accent,
+                danger=True,
+            )
+            self.app_logger.error("Falha ao abrir arquivo TXT: %s", path)
+            return
+
+        self.app_logger.info("Arquivo TXT aberto: %s", path)
+
     def open_export_location(self, filename):
         path = Path(filename)
 
@@ -1175,6 +1322,7 @@ class MainWindow(QMainWindow):
 
         try:
             path.unlink()
+            self.app_logger.info("Arquivo TXT apagado do culto #%s: %s", service_id, path)
 
             self.exported_files.pop(str(service_id), None)
             self.save_export_index()
@@ -1233,4 +1381,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, "websocket"):
             self.websocket.stop()
 
+        if hasattr(self, "root_logger") and hasattr(self, "log_handler"):
+            self.root_logger.removeHandler(self.log_handler)
+            self.log_handler.close()
+
         event.accept()
+

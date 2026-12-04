@@ -1,14 +1,26 @@
 import json
+import sys
 from pathlib import Path
 
 APP_NAME = "ApostolicSync"
 DEVELOPER = "Igreja Apostólica do Brasil"
-DOWNLOADS_URL = "https://github.com/igrejaapostolicadobrasil/ApostolicSync-Updates"
+DOWNLOADS_URL = "https://apostolicsync-api.onrender.com/downloads"
 
-VERSION_FILE = Path(__file__).resolve().parents[3] / "version.json"
+if getattr(sys, "frozen", False):
+    VERSION_FILE = Path(sys._MEIPASS) / "version.json"
+else:
+    VERSION_FILE = Path(__file__).resolve().parents[3] / "version.json"
 
 try:
-    with open(VERSION_FILE, "r", encoding="utf-8") as file:
-        APP_VERSION = json.load(file).get("version", "1.0.0")
-except (OSError, ValueError, TypeError):
-    APP_VERSION = "1.0.0"
+    with VERSION_FILE.open("r", encoding="utf-8") as file:
+        version_data = json.load(file)
+
+    APP_VERSION = str(version_data["version"]).strip()
+
+    if not APP_VERSION:
+        raise ValueError("A versão está vazia.")
+
+except (OSError, ValueError, TypeError, KeyError) as error:
+    raise RuntimeError(
+        f"Não foi possível identificar a versão do ApostolicSync: {error}"
+    ) from error

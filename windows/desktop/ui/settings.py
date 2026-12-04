@@ -1,4 +1,5 @@
 from pathlib import Path
+from windows.app_paths import get_logs_directory
 import socket
 
 from PySide6.QtCore import Qt, Signal, QUrl
@@ -6,7 +7,7 @@ from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QPushButton,
     QGridLayout, QApplication, QLineEdit, QFileDialog, QScrollArea,
-    QSizePolicy,
+    QSizePolicy, QCheckBox,
 )
 
 from .theme import BACKGROUND, SURFACE, BORDER, TEXT, MUTED, app_font, normalize_accent
@@ -103,6 +104,7 @@ class SettingsPage(QWidget):
         self.content_layout.setContentsMargins(2, 2, 8, 10)
         self.content_layout.setSpacing(16)
 
+        self.build_updates_section()
         self.build_appearance_section()
         self.build_connection_section()
         self.build_server_control_section()
@@ -122,6 +124,41 @@ class SettingsPage(QWidget):
         self.save_button.clicked.connect(self.save_settings)
         footer_layout.addWidget(self.save_button)
         main_layout.addWidget(footer)
+
+    def build_updates_section(self):
+        card, layout = self.make_card_layout(
+            "Atualizações",
+            "Configure como o ApostolicSync verifica novas versões."
+        )
+
+        self.auto_update_checkbox = QCheckBox(
+            "Buscar atualizações automaticamente ao iniciar"
+        )
+        self.auto_update_checkbox.setChecked(
+            self.store.get_auto_update_check()
+        )
+        self.auto_update_checkbox.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self.auto_update_checkbox.setStyleSheet(
+            f"QCheckBox {{ color:{TEXT}; spacing:10px; }}"
+            f"QCheckBox::indicator {{ width:18px; height:18px; }}"
+        )
+        self.auto_update_checkbox.toggled.connect(
+            self.store.set_auto_update_check
+        )
+
+        layout.addWidget(self.auto_update_checkbox)
+        layout.addWidget(
+            self.make_label(
+                "A busca manual continua disponível no botão de atualizações do cabeçalho.",
+                9,
+                False,
+                MUTED
+            )
+        )
+
+        self.content_layout.addWidget(card)
 
     def build_appearance_section(self):
         card, layout = self.make_card_layout("Aparência", "Escolha uma cor predefinida ou informe uma cor personalizada.")
@@ -312,7 +349,7 @@ class SettingsPage(QWidget):
         saved_directory = self.store.get_export_directory().strip()
         if saved_directory:
             return Path(saved_directory).expanduser()
-        return Path(__file__).resolve().parents[2] / "logs"
+        return get_logs_directory()
 
     def update_logs_directory(self):
         directory = self.get_logs_directory()

@@ -108,6 +108,7 @@ async def open_service():
 
     service_date = now.strftime("%Y-%m-%d")
     start_time = now.strftime("%H:%M:%S")
+    service_name = f"Culto - {now.strftime('%d/%m/%Y')}"
 
     with get_connection() as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -134,7 +135,7 @@ async def open_service():
             )
             VALUES (?, ?, ?, NULL)
         """, (
-            "Culto",
+            service_name,
             service_date,
             start_time
         ))
@@ -145,7 +146,7 @@ async def open_service():
     result = {
         "message": "Culto aberto com sucesso",
         "service_id": service_id,
-        "name": "Culto",
+        "name": service_name,
         "date": service_date,
         "start_time": start_time
     }

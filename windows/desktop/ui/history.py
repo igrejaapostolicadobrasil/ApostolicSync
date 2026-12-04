@@ -12,11 +12,13 @@ from .theme import (
     BACKGROUND, SURFACE, BORDER, TEXT,
     MUTED, DEFAULT_ACCENT, app_font
 )
+from .components import clean_singer
 
 
 class HistoryPage(QWidget):
     service_selected = Signal(int)
     open_export_requested = Signal(str)
+    open_export_file_requested = Signal(str)
     delete_export_requested = Signal(int, str)
 
     def __init__(self):
@@ -29,7 +31,7 @@ class HistoryPage(QWidget):
         self.current_export_path = None
         self.current_export_service_id = None
 
-        self.setStyleSheet(f"background: {BACKGROUND};")
+        self.setStyleSheet("background: transparent;")
         self.build_ui()
 
     def build_ui(self):
@@ -143,6 +145,9 @@ class HistoryPage(QWidget):
 
         self.details_title = QLabel("Selecione um culto")
         self.details_title.setFont(app_font(19, 700))
+        self.details_title.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         self.details_title.setStyleSheet(
             f"color: {TEXT}; background: transparent; border: none;"
         )
@@ -151,6 +156,9 @@ class HistoryPage(QWidget):
             "As informações do culto aparecerão aqui."
         )
         self.details_subtitle.setFont(app_font(10))
+        self.details_subtitle.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         self.details_subtitle.setStyleSheet(
             f"color: {MUTED}; background: transparent; border: none;"
         )
@@ -190,21 +198,38 @@ class HistoryPage(QWidget):
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         self.export_path_label.setStyleSheet(
-            "color: #FFFFFF; background: transparent; border: none;"
+            "color: #FFFFFF; background: transparent; border: none; font-weight: 600;"
+        )
+        self.export_path_label.setText("Nenhum arquivo TXT associado a este culto.")
+
+        self.export_directory_label = QLabel("")
+        self.export_directory_label.setFont(app_font(8))
+        self.export_directory_label.setWordWrap(True)
+        self.export_directory_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.export_directory_label.setStyleSheet(
+            f"color: {MUTED}; background: transparent; border: none;"
         )
 
         export_buttons = QHBoxLayout()
+        export_buttons.setSpacing(7)
 
-        self.open_export_button = QPushButton("Abrir localização")
-        self.delete_export_button = QPushButton("Apagar arquivo")
+        self.open_export_file_button = QPushButton("Abrir TXT")
+        self.open_export_button = QPushButton("Abrir pasta")
+        self.delete_export_button = QPushButton("Apagar")
 
         for button in (
+            self.open_export_file_button,
             self.open_export_button,
             self.delete_export_button
         ):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setFixedHeight(32)
 
+        self.open_export_file_button.clicked.connect(
+            self.request_open_export_file
+        )
         self.open_export_button.clicked.connect(
             self.request_open_export
         )
@@ -213,11 +238,13 @@ class HistoryPage(QWidget):
             self.request_delete_export
         )
 
+        export_buttons.addWidget(self.open_export_file_button)
         export_buttons.addWidget(self.open_export_button)
         export_buttons.addWidget(self.delete_export_button)
 
         export_layout.addWidget(export_title)
         export_layout.addWidget(self.export_path_label)
+        export_layout.addWidget(self.export_directory_label)
         export_layout.addLayout(export_buttons)
 
         # Músicas
@@ -373,15 +400,19 @@ class HistoryPage(QWidget):
             self.export_path_label.setText(
                 "Nenhum arquivo TXT associado a este culto."
             )
-        elif exists:
-            self.export_path_label.setText(
-                f"Encontrado:\n{self.current_export_path}"
-            )
+            self.export_directory_label.clear()
         else:
+            path = Path(self.current_export_path)
             self.export_path_label.setText(
-                f"Arquivo não encontrado:\n{self.current_export_path}"
+                path.name if exists else f"Arquivo não encontrado: {path.name}"
             )
+            self.export_directory_label.setText(
+                f"Pasta: {path.parent}"
+            )
+            self.export_path_label.setToolTip(str(path))
+            self.export_directory_label.setToolTip(str(path.parent))
 
+        self.open_export_file_button.setEnabled(exists)
         self.open_export_button.setEnabled(exists)
         self.delete_export_button.setEnabled(exists)
 
@@ -398,6 +429,10 @@ class HistoryPage(QWidget):
                 background: #101010;
             }}
         """)
+
+        self.open_export_file_button.setStyleSheet(
+            self.open_export_button.styleSheet()
+        )
 
         self.delete_export_button.setStyleSheet("""
             QPushButton {
@@ -417,6 +452,12 @@ class HistoryPage(QWidget):
     def request_open_export(self):
         if self.current_export_path:
             self.open_export_requested.emit(
+                self.current_export_path
+            )
+
+    def request_open_export_file(self):
+        if self.current_export_path:
+            self.open_export_file_requested.emit(
                 self.current_export_path
             )
 
@@ -624,6 +665,17 @@ class HistoryPage(QWidget):
 
         self.songs_count.setText("Carregando...")
 
+    def show_songs_error(self, message):
+        self.clear_layout(self.songs_layout)
+        error = QLabel(f"Não foi possível carregar as músicas.\n{message}")
+        error.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        error.setWordWrap(True)
+        error.setStyleSheet("color: #E87979; background: transparent; border: none;")
+        self.songs_layout.addStretch()
+        self.songs_layout.addWidget(error)
+        self.songs_layout.addStretch()
+        self.songs_count.setText("Falha ao carregar")
+
     def set_songs(self, songs):
         self.clear_layout(self.songs_layout)
 
@@ -643,7 +695,7 @@ class HistoryPage(QWidget):
 
         for index, song in enumerate(songs, start=1):
             title = song.get("title") or "Música"
-            singer = song.get("singer") or "Autor não informado"
+            singer = clean_singer(song.get("singer"))
             second_title = song.get("second_title")
             is_medley = bool(song.get("is_medley", False))
 
@@ -677,6 +729,9 @@ class HistoryPage(QWidget):
 
             song_title = QLabel(str(title))
             song_title.setWordWrap(True)
+            song_title.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
             song_title.setFont(app_font(11, 700))
             song_title.setStyleSheet("""
                 color: #FFFFFF;
@@ -686,6 +741,9 @@ class HistoryPage(QWidget):
 
             song_author = QLabel(str(singer))
             song_author.setWordWrap(True)
+            song_author.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
             song_author.setFont(app_font(9))
             song_author.setStyleSheet("""
                 color: #888888;
@@ -707,6 +765,9 @@ class HistoryPage(QWidget):
 
                 medley = QLabel(medley_text)
                 medley.setWordWrap(True)
+                medley.setTextInteractionFlags(
+                    Qt.TextInteractionFlag.TextSelectableByMouse
+                )
                 medley.setFont(app_font(8, 700))
                 medley.setStyleSheet(f"""
                     color: {self.accent};

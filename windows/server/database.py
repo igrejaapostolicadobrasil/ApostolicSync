@@ -1,14 +1,13 @@
 import sqlite3
 from pathlib import Path
+from windows.app_paths import get_database_path, ensure_app_data
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
-DATABASE_PATH = DATA_DIR / "church.db"
+DATABASE_PATH = get_database_path()
+DATA_DIR = DATABASE_PATH.parent
 
 
 def get_connection():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-
+    ensure_app_data()
     connection = sqlite3.connect(DATABASE_PATH)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")

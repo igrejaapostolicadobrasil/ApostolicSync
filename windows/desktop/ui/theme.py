@@ -44,7 +44,7 @@ def build_stylesheet(accent=DEFAULT_ACCENT):
 
     return f"""
     QWidget {{
-        background-color: {BACKGROUND};
+        background-color: transparent;
         color: {TEXT};
         font-family: "Segoe UI";
         font-size: 10pt;

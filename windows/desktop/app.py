@@ -1,16 +1,112 @@
 import sys
 import time
 import threading
+import ctypes
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, Signal, QLockFile
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import (
+    QObject,
+    QThread,
+    Signal,
+    QLockFile,
+    QTimer,
+    QPropertyAnimation,
+    QEasingCurve,
+    Qt,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QMessageBox,
+    QWidget,
+    QLabel,
+    QVBoxLayout,
+    QGraphicsOpacityEffect,
+)
+from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QRadialGradient
 
 from .ui.main_window import MainWindow
 from .ui.theme import build_stylesheet, DEFAULT_ACCENT
 from .ui.dialogs import AppDialog
 from .services.settings import AppSettings
 from .services.update_controller import UpdateController
+
+
+class StartupSplash(QWidget):
+    finished = Signal()
+
+    def __init__(self, logo_path, accent):
+        super().__init__(
+            None,
+            Qt.WindowType.SplashScreen
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint,
+        )
+        self._accent = QColor(accent)
+        self._opacity = QGraphicsOpacityEffect(self)
+        self._opacity.setOpacity(1.0)
+        self.setGraphicsEffect(self._opacity)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        logo = QLabel(self)
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        logo.setStyleSheet("background: transparent; border: none;")
+        pixmap = QPixmap(str(logo_path))
+        if not pixmap.isNull():
+            logo.setPixmap(
+                pixmap.scaled(
+                    148,
+                    148,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+        layout.addWidget(logo)
+
+        self._static_timer = QTimer(self)
+        self._static_timer.setSingleShot(True)
+        self._static_timer.setInterval(1500)
+        self._static_timer.timeout.connect(self._begin_transition)
+
+        self._fade_animation = QPropertyAnimation(self._opacity, b"opacity", self)
+        self._fade_animation.setDuration(500)
+        self._fade_animation.setStartValue(1.0)
+        self._fade_animation.setEndValue(0.0)
+        self._fade_animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._fade_animation.finished.connect(self._finish)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#000000"))
+
+        if not self._accent.isValid():
+            return
+
+        radius = max(220.0, min(self.width(), self.height()) * 0.42)
+        for center in (
+            (0.0, 0.0),
+            (float(self.width()), float(self.height())),
+        ):
+            gradient = QRadialGradient(center[0], center[1], radius)
+            for position, alpha in ((0.0, 24), (0.45, 11), (1.0, 0)):
+                color = QColor(self._accent)
+                color.setAlpha(alpha)
+                gradient.setColorAt(position, color)
+            painter.fillRect(self.rect(), gradient)
+
+    def start(self):
+        self.showFullScreen()
+        self._static_timer.start()
+
+    def _begin_transition(self):
+        self._fade_animation.start()
+
+    def _finish(self):
+        self.finished.emit()
+        self.close()
 
 
 class ServerOperationWorker(QThread):
@@ -153,9 +249,24 @@ def handle_server_result(success, message, window, controller):
 
 
 def main():
+    if sys.platform == "win32":
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "IgrejaApostolicaDoBrasil.ApostolicSync.Desktop"
+        )
+
     app = QApplication(sys.argv)
     app.setApplicationName("ApostolicSync")
     app.setOrganizationName("Igreja Apostólica do Brasil")
+
+    if getattr(sys, "frozen", False):
+        resource_root = Path(sys._MEIPASS)
+    else:
+        resource_root = Path(__file__).resolve().parents[2]
+
+    icon_path = resource_root / "branding" / "apostolicsync.ico"
+    if icon_path.is_file():
+        app.setWindowIcon(QIcon(str(icon_path)))
+
     lock_directory = Path.home() / "AppData" / "Local" / "ApostolicSync"
     try:
         lock_directory.mkdir(parents=True, exist_ok=True)
@@ -176,6 +287,7 @@ def main():
             f"Não foi possível proteger a execução do aplicativo:\n{error}"
         )
         return 1
+
     app.setStyleSheet(build_stylesheet(DEFAULT_ACCENT))
 
     settings = AppSettings()
@@ -226,7 +338,8 @@ def main():
                 "main:app",
                 host="0.0.0.0",
                 port=port,
-                log_level="info"
+                log_level="info",
+                log_config=None
             )
             server = uvicorn.Server(config)
 
@@ -300,12 +413,9 @@ def main():
             server_state["thread"] = None
         return stopped
 
-    success, message = start_server()
-    if not success:
-        QMessageBox.critical(None, "Erro ao iniciar servidor", message)
-        return 1
-
     controller = ServerController(start_server, stop_server)
+    controller.status = "starting"
+
     window = MainWindow()
     window.settings_page.server_action_requested.connect(
         lambda action: handle_server_action(action, controller, window)
@@ -314,15 +424,61 @@ def main():
     controller.operation_finished.connect(
         lambda success, text: handle_server_result(success, text, window, controller)
     )
-    window.settings_page.set_server_status("running", "Servidor em execução.")
-    window.show()
+    window.settings_page.set_server_status("starting", "Iniciando servidor...")
 
-    update_controller = UpdateController(window, app)
+    splash = StartupSplash(
+        resource_root / "branding" / "rounded-apostolicsync-icon.png",
+        settings.get_accent(),
+    )
+    startup_result = {"completed": False, "success": None, "message": ""}
 
+    def handle_initial_server_result(status, success, message):
+        startup_result.update(
+            completed=True,
+            success=success,
+            message=message,
+        )
+        controller.status = status
+        controller.status_changed.emit(status, message)
+
+        if not success and window.isVisible():
+            handle_server_result(success, message, window, controller)
+
+    def show_main_window():
+        window.show()
+        update_controller = UpdateController(window, app)
+        app.aboutToQuit.connect(update_controller.shutdown)
+
+        if startup_result["completed"] and not startup_result["success"]:
+            handle_server_result(
+                False,
+                startup_result["message"],
+                window,
+                controller,
+            )
+
+    startup_worker = ServerOperationWorker(
+        "start",
+        start_server,
+        stop_server,
+        controller,
+    )
+    controller.worker = startup_worker
+    startup_worker.completed.connect(handle_initial_server_result)
+    startup_worker.finished.connect(
+        lambda current=startup_worker: controller._on_worker_finished(current)
+    )
+
+    splash.finished.connect(show_main_window)
     app.aboutToQuit.connect(controller.shutdown)
-    app.aboutToQuit.connect(update_controller.shutdown)
+    splash.start()
+    app.processEvents()
+    startup_worker.start()
 
     return app.exec()
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+

@@ -13,11 +13,27 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QSizePolicy
 )
 from PySide6.QtCore import Qt
+import re
 
 from .theme import (
     TEXT, MUTED, BORDER, SURFACE,
     DEFAULT_ACCENT, app_font
 )
+
+
+def clean_singer(value):
+    singer = str(value or "").strip()
+    singer = re.sub(
+        r"^(?:autor(?:\s*/\s*int[eé]rprete)?|int[eé]rprete)\s*:?\s*",
+        "",
+        singer,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    if not singer or singer.casefold() == "não informado":
+        return "Não informado"
+
+    return singer
 
 
 class Card(QFrame):
