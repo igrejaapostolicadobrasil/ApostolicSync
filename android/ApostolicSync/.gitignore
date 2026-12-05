@@ -13,3 +13,8 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Assinatura privada do Android
+*.jks
+*.keystore
+keystore.properties
